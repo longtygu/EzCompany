@@ -37,11 +37,11 @@ public sealed class AppearanceSettingsService : ObservableObject
 
     public static IReadOnlyList<(string Key, string Label)> BackdropOptions { get; } =
     [
-        ("None", "Đặc (Không hiệu ứng)"),
-        ("Blur", "Kính mờ (Blur) – Win10/11"),
-        ("Acrylic", "Acrylic – Win10/11"),
-        ("Mica", "Mica – Win11 (Win10 tự dùng Kính mờ)"),
-        ("Tabbed", "Mica Alt (Tabbed) – Win11 (Win10 tự dùng Kính mờ)")
+        ("None", "Trong suốt thuần (Không làm mờ)"),
+        ("Blur", "Kính mờ (Blur) – cần bật Transparency của Windows"),
+        ("Acrylic", "Acrylic – cần bật Transparency của Windows"),
+        ("Mica", "Mica / Kính mờ – cần bật Transparency của Windows"),
+        ("Tabbed", "Mica Alt / Kính mờ – cần bật Transparency của Windows")
     ];
 
     public static IReadOnlyList<(string Name, string Hex)> AccentPresets { get; } =
@@ -78,6 +78,11 @@ public sealed class AppearanceSettingsService : ObservableObject
     {
         ArgumentNullException.ThrowIfNull(window);
         TextElement.SetFontSize(window, Current.BaseFontSize);
+        if (window is Views.ChatToastPopupWindow)
+        {
+            return;
+        }
+
         AppearancePalette palette = AppearancePaletteBuilder.Build(Current);
         LastEffectiveMaterial = WindowTransparencyHelper.Apply(
             window,

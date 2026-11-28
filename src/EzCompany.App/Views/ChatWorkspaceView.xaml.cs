@@ -202,10 +202,25 @@ public partial class ChatWorkspaceView : UserControl
 
     private async void MessageInputBox_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Enter && (Keyboard.Modifiers & ModifierKeys.Shift) == 0)
+        bool isEnter = e.Key == Key.Enter ||
+                       (e.Key == Key.ImeProcessed && e.ImeProcessedKey == Key.Enter);
+        if (isEnter && (Keyboard.Modifiers & ModifierKeys.Shift) == 0)
         {
             e.Handled = true;
+            _viewModel.MessageDraft = MessageInputBox.Text ?? string.Empty;
             await _viewModel.SendMessageAsync();
+            MessageInputBox.Focus();
+        }
+    }
+
+    private void MessageSearchBox_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        bool isEnter = e.Key == Key.Enter ||
+                       (e.Key == Key.ImeProcessed && e.ImeProcessedKey == Key.Enter);
+        if (isEnter && sender is TextBox tb)
+        {
+            e.Handled = true;
+            _viewModel.MessageSearchQuery = tb.Text ?? string.Empty;
         }
     }
 }

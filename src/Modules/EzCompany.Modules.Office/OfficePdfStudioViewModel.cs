@@ -1,7 +1,10 @@
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.IO;
+using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Win32;
 
 namespace EzCompany.Modules.Office;
@@ -9,19 +12,172 @@ namespace EzCompany.Modules.Office;
 public sealed partial class OfficePdfStudioViewModel : ObservableObject
 {
     private readonly LocalPdfStudioService _pdfService;
+    private readonly VietnameseOcrService _ocrService;
+    private readonly IServiceProvider _serviceProvider;
+    private List<ManagedPdfFileItem> _allManagedPdfs = [];
 
-    public OfficePdfStudioViewModel(LocalPdfStudioService pdfService)
+    public OfficePdfStudioViewModel(
+        LocalPdfStudioService pdfService,
+        VietnameseOcrService ocrService,
+        IServiceProvider serviceProvider)
     {
         _pdfService = pdfService;
+        _ocrService = ocrService;
+        _serviceProvider = serviceProvider;
     }
 
+    public ObservableCollection<ManagedPdfFileItem> ManagedPdfFiles { get; } = [];
     public ObservableCollection<string> MergeFiles { get; } = [];
     public ObservableCollection<string> ImageToPdfFiles { get; } = [];
     public IReadOnlyList<int> RotationAngles { get; } = [90, 180, 270];
+    public IReadOnlyList<string> NewPdfSizes { get; } = ["A4Portrait", "A4Landscape", "Letter"];
+
+    // Hub: PDF History & File List
+    [ObservableProperty] private ManagedPdfFileItem? _selectedManagedPdf;
+    [ObservableProperty] private string _pdfSearchQuery = string.Empty;
+    [ObservableProperty] private string _newPdfPageSize = "A4Portrait";
+    [ObservableProperty] private string _newPdfInitialText = string.Empty;
+    [ObservableProperty] private string _quickOcrOutput = string.Empty;
+    [ObservableProperty] private bool _isHubBusy;
 
     [ObservableProperty] private string? _selectedMergeFile;
     [ObservableProperty] private bool _saveToVault = true;
-    [ObservableProperty] private string _statusMessage = "PDF Studio Offline (PDFsharp + PdfPig). Hỗ trợ lưu nhanh vào Vault/Office/.";
+    [ObservableProperty] private string _statusMessage = "PDF Studio Offline — Danh sách & Lịch sử PDF, Trình chỉnh sửa trực quan, Căn chỉnh A4 và OCR Tiếng Việt.";
+
+    partial void OnPdfSearchQueryChanged(string value) => ApplyManagedPdfFilter();
+
+    [RelayCommand]
+    public async Task LoadManagedPdfsAsync()
+    {
+        IsHubBusy = true;
+        try
+        {
+            IReadOnlyList<ManagedPdfFileItem> items = await _pdfService.ListManagedPdfFilesAsync();
+            _allManagedPdfs = items.ToList();
+            ApplyManagedPdfFilter();
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"Lỗi tải danh sách PDF: {ex.Message}";
+        }
+        finally
+        {
+            IsHubBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private void OpenSelectedPdfInEditor()
+    {
+        if (SelectedManagedPdf is null || !File.Exists(SelectedManagedPdf.FilePath))
+        {
+            StatusMessage = "Chọn một tệp PDF trong danh sách (hoặc bấm 'Mở PDF từ máy...') để mở trình chỉnh sửa.";
+            return;
+        }
+
+        LaunchEditorWindow(SelectedManagedPdf.FilePath);
+    }
+
+    [RelayCommand]
+    private void OpenExternalPdfInEditor()
+    {
+        string? path = PromptOpenPdf();
+        if (path is null) return;
+        LaunchEditorWindow(path);
+    }
+
+    [RelayCommand]
+    private async Task CreateNewPdfAndEditAsync()
+    {
+        string? outPath = PromptSavePdf($"TaiLieuMoi_{DateTime.Now:yyyyMMdd_HHmm}.pdf");
+        if (outPath is null) return;
+
+        IsHubBusy = true;
+        try
+        {
+            PdfOperationResult res = await _pdfService.CreatePdfAsync(outPath, NewPdfInitialText, NewPdfPageSize, SaveToVault);
+            StatusMessage = $"Đã tạo PDF mới ({res.PageCount} trang): {res.OutputPath}";
+            NewPdfInitialText = string.Empty;
+            await LoadManagedPdfsAsync();
+            LaunchEditorWindow(res.OutputPath);
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"Lỗi tạo PDF mới: {ex.Message}";
+        }
+        finally
+        {
+            IsHubBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task QuickOcrSelectedPdfAsync()
+    {
+        string? targetPath = SelectedManagedPdf?.FilePath;
+        if (string.IsNullOrWhiteSpace(targetPath) || !File.Exists(targetPath))
+        {
+            targetPath = PromptOpenPdf();
+            if (targetPath is null) return;
+        }
+
+        IsHubBusy = true;
+        StatusMessage = $"Đang quét OCR Tiếng Việt: {Path.GetFileName(targetPath)}...";
+        try
+        {
+            OcrDocumentResult res = await _ocrService.ExtractPdfDocumentAsync(targetPath, forceOcr: false);
+            QuickOcrOutput = res.CombinedText;
+            StatusMessage = $"OCR xong {res.Pages.Count} trang (OCR ảnh: {res.OcrPageCount}, Text-layer: {res.TextLayerPageCount}, tin cậy TB {res.AverageConfidencePercent:F1}%).";
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"Lỗi OCR Tiếng Việt: {ex.Message}";
+        }
+        finally
+        {
+            IsHubBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private void CopyQuickOcr()
+    {
+        if (string.IsNullOrEmpty(QuickOcrOutput)) return;
+        Clipboard.SetText(QuickOcrOutput);
+        StatusMessage = "Đã sao chép văn bản OCR vào Clipboard.";
+    }
+
+    [RelayCommand]
+    private void OpenSelectedPdfFolder()
+    {
+        if (SelectedManagedPdf is null || !File.Exists(SelectedManagedPdf.FilePath)) return;
+        Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{SelectedManagedPdf.FilePath}\"") { UseShellExecute = true });
+    }
+
+    private void LaunchEditorWindow(string pdfPath)
+    {
+        PdfEditorWindow win = _serviceProvider.GetRequiredService<PdfEditorWindow>();
+        win.Owner = Application.Current?.MainWindow;
+        win.Closed += async (_, _) => await LoadManagedPdfsAsync();
+        win.Show();
+        _ = win.LoadPdfAsync(pdfPath);
+    }
+
+    private void ApplyManagedPdfFilter()
+    {
+        string q = (PdfSearchQuery ?? string.Empty).Trim();
+        ManagedPdfFiles.Clear();
+        foreach (ManagedPdfFileItem item in _allManagedPdfs)
+        {
+            if (string.IsNullOrEmpty(q) ||
+                item.FileName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                item.SourceTag.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                item.LastOperation.Contains(q, StringComparison.OrdinalIgnoreCase))
+            {
+                ManagedPdfFiles.Add(item);
+            }
+        }
+    }
 
     // Split
     [ObservableProperty] private string _splitInputPath = string.Empty;

@@ -1,12 +1,14 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
+using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using EzCompany.Core.Abstractions;
 using EzCompany.Core.Data;
 using EzCompany.Core.Data.Entities;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Win32;
 
 namespace EzCompany.Modules.Legal;
@@ -14,31 +16,37 @@ namespace EzCompany.Modules.Legal;
 public sealed partial class LegalContractDiffViewModel : ObservableObject
 {
     private readonly ContractDiffService _diffService;
+    private readonly UniversalContractDocumentService _docService;
     private readonly ContractReportExporter _exporter;
     private readonly ContractRegistryService _contractRegistry;
     private readonly ContractRegistryExcelExporter _contractExcel;
     private readonly IDbContextFactory<AppDbContext> _appDbFactory;
     private readonly ILocalStoragePaths _paths;
     private readonly ISessionContext _session;
+    private readonly IServiceProvider _serviceProvider;
     private ContractDiffResult? _lastResult;
     private int _currentChangeCursor = -1;
 
     public LegalContractDiffViewModel(
         ContractDiffService diffService,
+        UniversalContractDocumentService docService,
         ContractReportExporter exporter,
         ContractRegistryService contractRegistry,
         ContractRegistryExcelExporter contractExcel,
         IDbContextFactory<AppDbContext> appDbFactory,
         ILocalStoragePaths paths,
-        ISessionContext session)
+        ISessionContext session,
+        IServiceProvider serviceProvider)
     {
         _diffService = diffService;
+        _docService = docService;
         _exporter = exporter;
         _contractRegistry = contractRegistry;
         _contractExcel = contractExcel;
         _appDbFactory = appDbFactory;
         _paths = paths;
         _session = session;
+        _serviceProvider = serviceProvider;
     }
 
     public ObservableCollection<SideBySideDiffLine> SideBySideLines { get; } = [];
@@ -279,14 +287,22 @@ public sealed partial class LegalContractDiffViewModel : ObservableObject
     [RelayCommand]
     private void BrowseOriginal()
     {
-        var dlg = new OpenFileDialog { Filter = "Word Document (*.docx)|*.docx", Title = "Chọn Hợp đồng Gốc" };
+        var dlg = new OpenFileDialog
+        {
+            Filter = UniversalContractDocumentService.SupportedOpenFilter,
+            Title = "Chọn Hợp đồng Mẫu / Gốc"
+        };
         if (dlg.ShowDialog() == true) OriginalPath = dlg.FileName;
     }
 
     [RelayCommand]
     private void BrowseRevised()
     {
-        var dlg = new OpenFileDialog { Filter = "Word Document (*.docx)|*.docx", Title = "Chọn Hợp đồng Sửa đổi" };
+        var dlg = new OpenFileDialog
+        {
+            Filter = UniversalContractDocumentService.SupportedOpenFilter,
+            Title = "Chọn Hợp đồng Cần Đối chiếu / Sửa đổi"
+        };
         if (dlg.ShowDialog() == true)
         {
             RevisedPath = dlg.FileName;
@@ -298,25 +314,68 @@ public sealed partial class LegalContractDiffViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void RunCompare()
+    private void OpenCompareStudioWindow()
     {
-        if (!File.Exists(OriginalPath) || !File.Exists(RevisedPath))
+        ContractCompareEditorWindow win = _serviceProvider.GetRequiredService<ContractCompareEditorWindow>();
+        win.Owner = Application.Current?.MainWindow;
+        win.Show();
+        _ = win.InitializeAsync(OriginalPath, RevisedPath);
+    }
+
+    [RelayCommand]
+    private void CompareSelectedContractWithTemplate()
+    {
+        if (SelectedContract is null || string.IsNullOrWhiteSpace(SelectedContract.VaultFilePath))
         {
-            StatusMessage = "Vui lòng chọn đầy đủ cả 2 tệp .docx hợp lệ.";
+            StatusMessage = "Chọn hợp đồng có tệp đính kèm để mở cửa sổ so sánh với mẫu.";
             return;
         }
 
-        _lastResult = _diffService.CompareDocxFiles(OriginalPath, RevisedPath);
-        _currentChangeCursor = -1;
+        string fullPath = Path.GetFullPath(Path.Combine(
+            _paths.VaultDirectory,
+            SelectedContract.VaultFilePath.Replace('/', Path.DirectorySeparatorChar)));
+        if (!File.Exists(fullPath))
+        {
+            StatusMessage = "Không tìm thấy tệp hợp đồng đính kèm trong Vault.";
+            return;
+        }
 
-        SideBySideLines.Clear();
-        foreach (SideBySideDiffLine l in _lastResult.SideBySideLines) SideBySideLines.Add(l);
+        ContractCompareEditorWindow win = _serviceProvider.GetRequiredService<ContractCompareEditorWindow>();
+        win.Owner = Application.Current?.MainWindow;
+        win.Show();
+        _ = win.InitializeAsync(File.Exists(OriginalPath) ? OriginalPath : null, fullPath);
+    }
 
-        InlineLines.Clear();
-        foreach (InlineDiffLine l in _lastResult.InlineLines) InlineLines.Add(l);
+    [RelayCommand]
+    private async Task RunCompareAsync()
+    {
+        if (!File.Exists(OriginalPath) || !File.Exists(RevisedPath))
+        {
+            StatusMessage = "Vui lòng chọn đầy đủ cả 2 tệp hợp đồng (.docx, .pdf, .txt, .rtf...) hợp lệ.";
+            return;
+        }
 
-        StatsSummary = $"Thêm: +{_lastResult.AddedCount} | Xóa: -{_lastResult.DeletedCount} | Sửa: ~{_lastResult.ModifiedCount}";
-        StatusMessage = "So sánh hoàn tất offline.";
+        StatusMessage = "Đang đọc và đối chiếu 2 tệp hợp đồng (tự động OCR Tiếng Việt nếu là PDF ảnh scan)...";
+        try
+        {
+            ExtractedContractDocument leftDoc = await _docService.LoadDocumentAsync(OriginalPath);
+            ExtractedContractDocument rightDoc = await _docService.LoadDocumentAsync(RevisedPath);
+            _lastResult = _diffService.CompareTexts(leftDoc.JoinedText, rightDoc.JoinedText);
+            _currentChangeCursor = -1;
+
+            SideBySideLines.Clear();
+            foreach (SideBySideDiffLine l in _lastResult.SideBySideLines) SideBySideLines.Add(l);
+
+            InlineLines.Clear();
+            foreach (InlineDiffLine l in _lastResult.InlineLines) InlineLines.Add(l);
+
+            StatsSummary = $"Thêm: +{_lastResult.AddedCount} | Xóa: -{_lastResult.DeletedCount} | Sửa: ~{_lastResult.ModifiedCount}";
+            StatusMessage = $"So sánh hoàn tất offline ({leftDoc.ExtractionMethod} vs {rightDoc.ExtractionMethod}).";
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"Lỗi so sánh hợp đồng: {ex.Message}";
+        }
     }
 
     [RelayCommand]

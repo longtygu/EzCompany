@@ -3,12 +3,13 @@ using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Shell;
+using Microsoft.Win32;
 
 namespace EzCompany.App.Services;
 
 /// <summary>
-/// Applies per-pixel DWM glass transparency, blur/acrylic/mica materials, dark frame attribute,
-/// and accent tint cleanly across Windows 10 and Windows 11 without WS_EX_LAYERED glitches.
+/// Applies true per-pixel alpha transparency cleanly across Windows 10 and Windows 11,
+/// with optional DWM blur/acrylic composition when enabled in Windows Personalization settings.
 /// </summary>
 public static class WindowTransparencyHelper
 {
@@ -76,6 +77,25 @@ public static class WindowTransparencyHelper
     public static bool SupportsSystemBackdropAttribute => OsBuild >= 22621;
     public static bool SupportsAcrylicAccent => OsBuild >= 17134;
 
+    public static bool IsWindowsTransparencyEffectsEnabled()
+    {
+        try
+        {
+            using RegistryKey? key = Registry.CurrentUser.OpenSubKey(
+                @"SOFTWARE\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+            object? value = key?.GetValue("EnableTransparency");
+            if (value is int intVal)
+            {
+                return intVal != 0;
+            }
+        }
+        catch
+        {
+        }
+
+        return true;
+    }
+
     public static string Apply(
         Window window,
         AppearancePalette palette,
@@ -90,12 +110,16 @@ public static class WindowTransparencyHelper
         string normalizedBackdrop = forceOpaque ? "None" : requested;
         Color s = palette.WindowSurface;
         Color solidSurface = Color.FromRgb(s.R, s.G, s.B);
-        window.Background = new SolidColorBrush(forceOpaque ? solidSurface : s);
-        EnsureExtendedFrameChrome(window);
+        int transparencyPct = forceOpaque
+            ? 0
+            : Math.Clamp((int)Math.Round((1.0 - s.A / 255.0) * 100.0), 0, 70);
 
-        string description = forceOpaque
-            ? $"Đặc 100% (0% trong suốt{(requested != "None" ? $" — tạm tắt hiệu ứng {requested}" : string.Empty)}) — Windows build {OsBuild}"
-            : DescribeEffectiveMaterial(normalizedBackdrop);
+        window.Background = new SolidColorBrush(forceOpaque ? solidSurface : s);
+        EnsurePerPixelChrome(window);
+
+        bool isPerPixel = window.AllowsTransparency;
+        bool winTransparencyOn = IsWindowsTransparencyEffectsEnabled();
+        string description = DescribeEffectiveMaterial(requested, normalizedBackdrop, forceOpaque, transparencyPct, winTransparencyOn);
 
         nint hwnd = new WindowInteropHelper(window).Handle;
         if (hwnd == nint.Zero)
@@ -106,7 +130,7 @@ public static class WindowTransparencyHelper
                 nint readyHwnd = new WindowInteropHelper(window).Handle;
                 if (readyHwnd != nint.Zero)
                 {
-                    ApplyNative(readyHwnd, palette, normalizedBackdrop, isDarkMode, forceOpaque, solidSurface);
+                    ApplyNative(readyHwnd, palette, normalizedBackdrop, isDarkMode, forceOpaque, solidSurface, isPerPixel);
                 }
             }
 
@@ -114,13 +138,56 @@ public static class WindowTransparencyHelper
             return description;
         }
 
-        ApplyNative(hwnd, palette, normalizedBackdrop, isDarkMode, forceOpaque, solidSurface);
+        ApplyNative(hwnd, palette, normalizedBackdrop, isDarkMode, forceOpaque, solidSurface, isPerPixel);
         return description;
+    }
+
+    public static void EnsurePerPixelChrome(Window window)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+
+        if (!window.AllowsTransparency)
+        {
+            EnsureExtendedFrameChrome(window);
+            return;
+        }
+
+        WindowChrome? existing = WindowChrome.GetWindowChrome(window);
+        Thickness targetGlass = new(0);
+        Thickness resizeBorder = (window.WindowState != WindowState.Maximized &&
+                                  (window.ResizeMode == ResizeMode.CanResize || window.ResizeMode == ResizeMode.CanResizeWithGrip))
+            ? new Thickness(6)
+            : default;
+
+        if (existing is not null &&
+            existing.GlassFrameThickness == targetGlass &&
+            existing.ResizeBorderThickness == resizeBorder &&
+            existing.CaptionHeight == 0)
+        {
+            return;
+        }
+
+        WindowChrome.SetWindowChrome(
+            window,
+            new WindowChrome
+            {
+                CaptionHeight = 0,
+                CornerRadius = default,
+                GlassFrameThickness = targetGlass,
+                ResizeBorderThickness = resizeBorder,
+                UseAeroCaptionButtons = false
+            });
     }
 
     public static void EnsureExtendedFrameChrome(Window window)
     {
         ArgumentNullException.ThrowIfNull(window);
+
+        if (window.AllowsTransparency)
+        {
+            EnsurePerPixelChrome(window);
+            return;
+        }
 
         WindowChrome? existing = WindowChrome.GetWindowChrome(window);
         Thickness targetGlass = new(-1);
@@ -151,8 +218,28 @@ public static class WindowTransparencyHelper
         string normalizedBackdrop,
         bool isDarkMode,
         bool forceOpaque,
-        Color solidSurface)
+        Color solidSurface,
+        bool isPerPixel)
     {
+        if (isPerPixel)
+        {
+            try
+            {
+                HwndSource? source = HwndSource.FromHwnd(hwnd);
+                if (source?.CompositionTarget is not null)
+                {
+                    source.CompositionTarget.BackgroundColor = Colors.Transparent;
+                }
+            }
+            catch
+            {
+            }
+
+            ApplyDarkModeFrame(hwnd, isDarkMode);
+            ApplyPerPixelAccent(hwnd, palette, forceOpaque ? "None" : normalizedBackdrop);
+            return;
+        }
+
         try
         {
             MARGINS margins = new()
@@ -183,6 +270,29 @@ public static class WindowTransparencyHelper
         ClearLayeredStyleIfPresent(hwnd);
         ApplyDarkModeFrame(hwnd, isDarkMode);
         ApplyMaterial(hwnd, palette, forceOpaque ? "None" : normalizedBackdrop);
+    }
+
+    private static void ApplyPerPixelAccent(nint hwnd, AppearancePalette palette, string normalizedBackdrop)
+    {
+        if (string.Equals(normalizedBackdrop, "None", StringComparison.OrdinalIgnoreCase) ||
+            !IsWindowsTransparencyEffectsEnabled())
+        {
+            SetAccentPolicy(hwnd, AccentDisabled, 0);
+            return;
+        }
+
+        if (string.Equals(normalizedBackdrop, "Acrylic", StringComparison.OrdinalIgnoreCase) && SupportsAcrylicAccent)
+        {
+            Color surface = palette.WindowSurface;
+            uint abgr = (0x01u << 24)
+                | ((uint)surface.B << 16)
+                | ((uint)surface.G << 8)
+                | surface.R;
+            SetAccentPolicy(hwnd, AccentEnableAcrylicBlurBehind, abgr);
+            return;
+        }
+
+        SetAccentPolicy(hwnd, AccentEnableBlurBehind, 0);
     }
 
     private static void ClearLayeredStyleIfPresent(nint hwnd)
@@ -338,41 +448,36 @@ public static class WindowTransparencyHelper
         return "None";
     }
 
-    private static string DescribeEffectiveMaterial(string normalizedBackdrop)
+    private static string DescribeEffectiveMaterial(
+        string requested,
+        string normalizedBackdrop,
+        bool forceOpaque,
+        int transparencyPct,
+        bool winTransparencyOn)
     {
+        if (forceOpaque)
+        {
+            return $"Đặc 100% (0% trong suốt{(requested != "None" ? $" — tạm tắt hiệu ứng {requested}" : string.Empty)}) — Windows build {OsBuild}";
+        }
+
         if (string.Equals(normalizedBackdrop, "None", StringComparison.OrdinalIgnoreCase))
         {
-            return $"Đặc (không hiệu ứng) — Windows build {OsBuild}";
+            return $"Trong suốt kính thuần ({transparencyPct}% trong suốt) — Windows build {OsBuild}";
         }
 
-        if (SupportsSystemBackdropAttribute)
+        if (!winTransparencyOn)
         {
-            return normalizedBackdrop switch
-            {
-                "Mica" => $"Mica — Windows build {OsBuild}",
-                "Acrylic" => $"Acrylic — Windows build {OsBuild}",
-                "Tabbed" => $"Mica Alt (Tabbed) — Windows build {OsBuild}",
-                _ => $"Kính mờ (Blur) — Windows build {OsBuild}"
-            };
+            return $"Trong suốt kính thuần ({transparencyPct}% — Windows đang tắt 'Transparency effects' nên tạm không làm mờ {normalizedBackdrop}) — Windows build {OsBuild}";
         }
 
-        if (IsWindows11OrGreater)
+        string label = normalizedBackdrop switch
         {
-            return normalizedBackdrop switch
-            {
-                "Mica" => $"Mica — Windows build {OsBuild}",
-                "Acrylic" => $"Acrylic — Windows build {OsBuild}",
-                "Tabbed" => $"Tabbed → Kính mờ (Tabbed cần Windows 11 22H2+) — Windows build {OsBuild}",
-                _ => $"Kính mờ (Blur) — Windows build {OsBuild}"
-            };
-        }
-
-        return normalizedBackdrop switch
-        {
-            "Acrylic" when SupportsAcrylicAccent => $"Acrylic — Windows build {OsBuild}",
-            "Mica" => $"Mica → Kính mờ (Mica cần Windows 11) — Windows build {OsBuild}",
-            "Tabbed" => $"Mica Alt → Kính mờ (Tabbed cần Windows 11) — Windows build {OsBuild}",
-            _ => $"Kính mờ (Blur) — Windows build {OsBuild}"
+            "Acrylic" when SupportsAcrylicAccent => "Acrylic",
+            "Mica" => IsWindows11OrGreater ? "Mica / Kính mờ" : "Mica → Kính mờ",
+            "Tabbed" => IsWindows11OrGreater ? "Mica Alt / Kính mờ" : "Mica Alt → Kính mờ",
+            _ => "Kính mờ (Blur)"
         };
+
+        return $"{label} + Trong suốt {transparencyPct}% — Windows build {OsBuild}";
     }
 }

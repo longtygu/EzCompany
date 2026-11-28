@@ -26,14 +26,26 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <StackPanel Grid.Row="0" Margin="0,0,0,10">
-            <TextBlock Text="Pháp chế — So sánh Hợp đồng &amp; Sổ Quản lý Hiệu lực" FontSize="20" FontWeight="Bold" />
-            <TextBlock Text="{Binding StatusMessage}" Opacity="0.82" Margin="0,4,0,0" TextWrapping="Wrap" />
-        </StackPanel>
+        <Grid Grid.Row="0" Margin="0,0,0,10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0">
+                <TextBlock Text="Pháp chế — So sánh Hợp đồng &amp; Sổ Quản lý Hiệu lực" FontSize="20" FontWeight="Bold" />
+                <TextBlock Text="{Binding StatusMessage}" Opacity="0.82" Margin="0,4,0,0" TextWrapping="Wrap" />
+            </StackPanel>
+            <ui:Button Grid.Column="1"
+                       Appearance="Primary"
+                       Content="⚖️ Mở Cửa sổ So sánh &amp; Sửa Hợp đồng (2 khung)"
+                       Command="{Binding OpenCompareStudioWindowCommand}"
+                       VerticalAlignment="Center"
+                       Margin="12,0,0,0" />
+        </Grid>
 
         <TabControl Grid.Row="1">
             <!-- Tab 1: Contract Diff -->
-            <TabItem Header="1. So sánh Hợp đồng (.docx Diff)">
+            <TabItem Header="1. So sánh Hợp đồng (Word, PDF, Văn bản)">
                 <Grid Margin="0,10,0,0">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
@@ -52,15 +64,16 @@
                                 <ColumnDefinition Width="8" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <ui:TextBox Grid.Column="0" Text="{Binding OriginalPath}" IsReadOnly="True" PlaceholderText="Hợp đồng gốc (.docx)..." />
-                            <ui:Button Grid.Column="2" Content="Chọn Gốc..." Command="{Binding BrowseOriginalCommand}" />
-                            <ui:TextBox Grid.Column="4" Text="{Binding RevisedPath}" IsReadOnly="True" PlaceholderText="Hợp đồng sửa đổi (.docx)..." />
-                            <ui:Button Grid.Column="6" Content="Chọn Mới..." Command="{Binding BrowseRevisedCommand}" />
+                            <ui:TextBox Grid.Column="0" Text="{Binding OriginalPath}" IsReadOnly="True" PlaceholderText="Hợp đồng Mẫu / Gốc (.docx, .pdf, .txt, .rtf...)..." />
+                            <ui:Button Grid.Column="2" Content="Chọn Mẫu..." Command="{Binding BrowseOriginalCommand}" />
+                            <ui:TextBox Grid.Column="4" Text="{Binding RevisedPath}" IsReadOnly="True" PlaceholderText="Hợp đồng Cần đối chiếu (.docx, .pdf, .txt, .rtf...)..." />
+                            <ui:Button Grid.Column="6" Content="Chọn File..." Command="{Binding BrowseRevisedCommand}" />
                         </Grid>
 
                         <WrapPanel>
                             <ui:TextBox Text="{Binding ReviewTitle, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="Tiêu đề hồ sơ thẩm định..." Width="220" Margin="0,0,8,4" />
-                            <ui:Button Appearance="Primary" Content="So sánh ngay" Command="{Binding RunCompareCommand}" Margin="0,0,8,4" />
+                            <ui:Button Appearance="Primary" Content="So sánh nhanh" Command="{Binding RunCompareCommand}" Margin="0,0,6,4" />
+                            <ui:Button Content="⚖️ Mở Cửa sổ 2 khung (Xanh/Đỏ/Vàng &amp; Sửa)" Command="{Binding OpenCompareStudioWindowCommand}" Margin="0,0,8,4" />
                             <ui:Button Content="Prev Change" Command="{Binding PreviousChangeCommand}" Margin="0,0,6,4" />
                             <ui:Button Content="Next Change" Command="{Binding NextChangeCommand}" Margin="0,0,10,4" />
                             <CheckBox Content="Chế độ Inline" IsChecked="{Binding IsInlineView}" VerticalAlignment="Center" Margin="0,0,12,4" />
@@ -237,6 +250,7 @@
                         <ui:TextBox Text="{Binding ContractSearchQuery, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="Tìm số HĐ, tên, đối tác..." Width="220" Margin="0,0,8,0" />
                         <ComboBox ItemsSource="{Binding ContractStatusFilters}" SelectedItem="{Binding ContractStatusFilter}" Width="135" Margin="0,0,10,0" />
                         <ui:Button Appearance="Primary" Content="📅 Đẩy mốc hết hạn lên Timeline chung" Command="{Binding PushContractExpiryToTimelineCommand}" Margin="0,0,8,0" />
+                        <ui:Button Content="⚖️ So sánh với Mẫu" Command="{Binding CompareSelectedContractWithTemplateCommand}" Margin="0,0,8,0" />
                         <ui:Button Content="Mở tệp đính kèm" Command="{Binding OpenContractAttachmentCommand}" Margin="0,0,8,0" />
                         <ui:Button Content="Xóa HĐ" Command="{Binding DeleteSelectedContractCommand}" Margin="0,0,8,0" />
                         <ui:Button Content="Xuất Excel (.xlsx)" Command="{Binding ExportContractsExcelCommand}" />

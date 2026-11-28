@@ -18,9 +18,12 @@ public sealed class LegalModule : IAppModule
     public void RegisterServices(IServiceCollection services)
     {
         services.AddSingleton<DocxTextExtractor>();
+        services.AddSingleton<UniversalContractDocumentService>();
         services.AddSingleton<ContractDiffService>();
         services.AddSingleton<ContractReportExporter>();
         services.AddSingleton<ContractRegistryExcelExporter>();
+        services.AddTransient<ContractCompareEditorViewModel>();
+        services.AddTransient<ContractCompareEditorWindow>();
         services.AddTransient<LegalContractDiffViewModel>();
         services.AddTransient<LegalContractDiffView>();
     }

@@ -13,6 +13,15 @@ public partial class OfficePdfStudioView : UserControl
     {
         DataContext = viewModel;
         InitializeComponent();
+        Loaded += async (_, _) => await viewModel.LoadManagedPdfsAsync();
+    }
+
+    private void ManagedPdfGrid_MouseDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (DataContext is OfficePdfStudioViewModel vm && vm.SelectedManagedPdf is not null)
+        {
+            vm.OpenSelectedPdfInEditorCommand.Execute(null);
+        }
     }
 
     private void MergeListBox_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)

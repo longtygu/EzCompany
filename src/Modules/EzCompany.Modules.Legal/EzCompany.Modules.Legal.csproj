@@ -8,6 +8,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\EzCompany.Core.Abstractions\EzCompany.Core.Abstractions.csproj" />
     <ProjectReference Include="..\..\EzCompany.Core.Data\EzCompany.Core.Data.csproj" />
+    <ProjectReference Include="..\EzCompany.Modules.Office\EzCompany.Modules.Office.csproj" />
   </ItemGroup>
 
   <ItemGroup>

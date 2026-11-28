@@ -1,0 +1,442 @@
+<Window x:Class="EzCompany.Modules.Office.PdfEditorWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+        Title="{Binding WindowTitle}"
+        Width="1400"
+        Height="860"
+        MinWidth="1040"
+        MinHeight="640"
+        WindowStartupLocation="CenterScreen"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent">
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolVis" />
+
+        <Style x:Key="CornerHandleThumbStyle" TargetType="Thumb">
+            <Setter Property="Width" Value="18" />
+            <Setter Property="Height" Value="18" />
+            <Setter Property="Cursor" Value="SizeAll" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Thumb">
+                        <Ellipse Fill="#38BDF8" Stroke="#FFFFFF" StrokeThickness="2.5" />
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Border Background="{DynamicResource AppWindowBackgroundBrush}"
+            BorderBrush="{DynamicResource AppCardBorderBrush}"
+            BorderThickness="1"
+            CornerRadius="10"
+            ClipToBounds="True">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <!-- Custom Frameless TitleBar -->
+            <ui:TitleBar Grid.Row="0"
+                         Title="{Binding WindowTitle}"
+                         ShowMinimize="True"
+                         ShowMaximize="True"
+                         ShowClose="True" />
+
+            <!-- Top Action Toolbar -->
+            <Border Grid.Row="1"
+                    Padding="10,7"
+                    Margin="10,4,10,8"
+                    CornerRadius="8"
+                    Background="{DynamicResource AppCardBackgroundBrush}"
+                    BorderBrush="{DynamicResource AppCardBorderBrush}"
+                    BorderThickness="1">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <WrapPanel Grid.Column="0" VerticalAlignment="Center">
+                        <ui:Button Content="↩ Hoàn tác" Command="{Binding UndoCommand}" IsEnabled="{Binding CanUndo}" Margin="0,0,6,2" />
+                        <ui:Button Content="➕ Trang trắng" Command="{Binding AddBlankPageCommand}" Margin="0,0,6,2" />
+                        <ui:Button Content="📥 Gộp thêm PDF" Command="{Binding MergeAnotherPdfCommand}" Margin="0,0,6,2" />
+                        <ui:Button Content="🖼️ Thêm trang ảnh" Command="{Binding AddImagePagesCommand}" Margin="0,0,6,2" />
+                        <ui:Button Content="🔄 Xoay 90°" Command="{Binding RotateCurrentPageCommand}" Margin="0,0,6,2" />
+                        <ui:Button Content="🗑️ Xóa trang" Command="{Binding DeleteCurrentPageCommand}" Margin="0,0,10,2" />
+
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,2">
+                            <TextBlock Text="Thu phóng:" VerticalAlignment="Center" Opacity="0.78" Margin="0,0,6,0" />
+                            <Slider Minimum="50" Maximum="220" Width="105" Value="{Binding ZoomPercent}" VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding ZoomPercent, StringFormat={}{0:F0}%}" VerticalAlignment="Center" Margin="6,0,0,0" Width="40" />
+                        </StackPanel>
+                    </WrapPanel>
+
+                    <WrapPanel Grid.Column="1" VerticalAlignment="Center">
+                        <CheckBox Content="Lưu Vault" IsChecked="{Binding SaveToVault}" VerticalAlignment="Center" Margin="0,0,10,0" />
+                        <ui:Button Content="💾 Lưu đè" Command="{Binding SaveOverwriteCommand}" Margin="0,0,6,0" />
+                        <ui:Button Appearance="Primary" Content="💾 Lưu thành PDF mới..." Command="{Binding SaveAsNewPdfCommand}" />
+                    </WrapPanel>
+                </Grid>
+            </Border>
+
+            <!-- Main 3-Column Editor Workspace -->
+            <Grid Grid.Row="2" Margin="10,0,10,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="190" />
+                    <ColumnDefinition Width="8" />
+                    <ColumnDefinition Width="*" MinWidth="420" />
+                    <ColumnDefinition Width="8" />
+                    <ColumnDefinition Width="385" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Left: Visual Page Thumbnails & Reorder -->
+                <Border Grid.Column="0"
+                        CornerRadius="8"
+                        Background="{DynamicResource AppPanelBackgroundBrush}"
+                        BorderBrush="{DynamicResource AppCardBorderBrush}"
+                        BorderThickness="1">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <TextBlock Grid.Row="0" Text="DANH SÁCH TRANG" FontSize="11" FontWeight="Bold" Opacity="0.7" Margin="10,8,10,4" />
+                        <ListBox Grid.Row="1"
+                                 ItemsSource="{Binding Pages}"
+                                 SelectedItem="{Binding SelectedPage, Mode=TwoWay}"
+                                 Background="Transparent"
+                                 BorderThickness="0"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                 Padding="4">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Padding="6" Margin="2,3" CornerRadius="6" Background="{DynamicResource AppCardBackgroundBrush}">
+                                        <StackPanel HorizontalAlignment="Center">
+                                            <Border BorderBrush="#40FFFFFF" BorderThickness="1" Background="White">
+                                                <Image Source="{Binding Thumbnail}" Width="118" Stretch="Uniform" />
+                                            </Border>
+                                            <TextBlock Text="{Binding Label}" FontSize="11.5" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,4,0,0" />
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                        <UniformGrid Grid.Row="2" Columns="2" Margin="6">
+                            <ui:Button Content="⬆ Lên" Command="{Binding MovePageUpCommand}" Margin="0,0,3,0" HorizontalAlignment="Stretch" />
+                            <ui:Button Content="⬇ Xuống" Command="{Binding MovePageDownCommand}" Margin="3,0,0,0" HorizontalAlignment="Stretch" />
+                        </UniformGrid>
+                    </Grid>
+                </Border>
+
+                <!-- Center: Interactive Page Canvas (Click-to-place + 4-Corner Perspective Handles) -->
+                <Border Grid.Column="2"
+                        CornerRadius="8"
+                        Background="{DynamicResource AppPanelBackgroundBrush}"
+                        BorderBrush="{DynamicResource AppCardBorderBrush}"
+                        BorderThickness="1">
+                    <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" Padding="18">
+                        <Grid x:Name="PageHostGrid"
+                              HorizontalAlignment="Center"
+                              VerticalAlignment="Center"
+                              Width="{Binding RenderDisplayWidth}"
+                              Background="White"
+                              MouseLeftButtonDown="PageHostGrid_MouseLeftButtonDown"
+                              SizeChanged="PageHostGrid_SizeChanged">
+                            <Image x:Name="PagePreviewImage"
+                                   Source="{Binding CurrentPageImage}"
+                                   Stretch="Uniform"
+                                   SizeChanged="PageHostGrid_SizeChanged" />
+
+                            <!-- Interactive Overlay Canvas -->
+                            <Canvas x:Name="PageOverlayCanvas" IsHitTestVisible="True" Background="Transparent">
+                                <!-- Placement Crosshair Marker -->
+                                <Ellipse x:Name="PlacementMarker"
+                                         Width="12"
+                                         Height="12"
+                                         Fill="#AAEF4444"
+                                         Stroke="White"
+                                         StrokeThickness="2"
+                                         IsHitTestVisible="False" />
+
+                                <!-- 4-Corner A4 Perspective Quad -->
+                                <Polygon x:Name="QuadPolygon"
+                                         Fill="#2838BDF8"
+                                         Stroke="#38BDF8"
+                                         StrokeThickness="2.2"
+                                         IsHitTestVisible="False"
+                                         Visibility="{Binding IsPerspectiveMode, Converter={StaticResource BoolVis}}" />
+
+                                <Thumb x:Name="ThumbTL"
+                                       Style="{StaticResource CornerHandleThumbStyle}"
+                                       Tag="0"
+                                       DragDelta="CornerThumb_DragDelta"
+                                       Visibility="{Binding IsPerspectiveMode, Converter={StaticResource BoolVis}}" />
+                                <Thumb x:Name="ThumbTR"
+                                       Style="{StaticResource CornerHandleThumbStyle}"
+                                       Tag="1"
+                                       DragDelta="CornerThumb_DragDelta"
+                                       Visibility="{Binding IsPerspectiveMode, Converter={StaticResource BoolVis}}" />
+                                <Thumb x:Name="ThumbBR"
+                                       Style="{StaticResource CornerHandleThumbStyle}"
+                                       Tag="2"
+                                       DragDelta="CornerThumb_DragDelta"
+                                       Visibility="{Binding IsPerspectiveMode, Converter={StaticResource BoolVis}}" />
+                                <Thumb x:Name="ThumbBL"
+                                       Style="{StaticResource CornerHandleThumbStyle}"
+                                       Tag="3"
+                                       DragDelta="CornerThumb_DragDelta"
+                                       Visibility="{Binding IsPerspectiveMode, Converter={StaticResource BoolVis}}" />
+                            </Canvas>
+                        </Grid>
+                    </ScrollViewer>
+                </Border>
+
+                <!-- Right: 5-Tab PDF Editing Inspector -->
+                <Border Grid.Column="4"
+                        CornerRadius="8"
+                        Background="{DynamicResource AppPanelBackgroundBrush}"
+                        BorderBrush="{DynamicResource AppCardBorderBrush}"
+                        BorderThickness="1"
+                        Padding="8">
+                    <TabControl>
+                        <!-- Tab 1: Edit & Insert Text -->
+                        <TabItem Header="Chữ">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="4,8">
+                                <StackPanel>
+                                    <TextBlock Text="1. Sửa khối chữ sẵn có trên trang" FontWeight="Bold" FontSize="13" Margin="0,0,0,6" />
+                                    <ListBox ItemsSource="{Binding TextBlocks}"
+                                             SelectedItem="{Binding SelectedTextBlock, Mode=TwoWay}"
+                                             MaxHeight="155"
+                                             Margin="0,0,0,6">
+                                        <ListBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding Preview}" TextTrimming="CharacterEllipsis" FontSize="12" />
+                                            </DataTemplate>
+                                        </ListBox.ItemTemplate>
+                                    </ListBox>
+                                    <ui:TextBox Text="{Binding EditBlockText, UpdateSourceTrigger=PropertyChanged}"
+                                                PlaceholderText="Chọn 1 dòng chữ phía trên để chỉnh sửa..."
+                                                AcceptsReturn="True"
+                                                TextWrapping="Wrap"
+                                                MinHeight="52"
+                                                Margin="0,0,0,6" />
+                                    <Grid Margin="0,0,0,8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="70" />
+                                            <ColumnDefinition Width="6" />
+                                            <ColumnDefinition Width="85" />
+                                            <ColumnDefinition Width="6" />
+                                            <ColumnDefinition Width="85" />
+                                            <ColumnDefinition Width="6" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock Text="Cỡ chữ" FontSize="11" Opacity="0.7" />
+                                            <ui:TextBox Text="{Binding EditBlockFontSize, UpdateSourceTrigger=PropertyChanged}" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2">
+                                            <TextBlock Text="Màu chữ" FontSize="11" Opacity="0.7" />
+                                            <ui:TextBox Text="{Binding EditBlockTextColorHex, UpdateSourceTrigger=PropertyChanged}" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="4">
+                                            <TextBlock Text="Nền che" FontSize="11" Opacity="0.7" />
+                                            <ui:TextBox Text="{Binding EditBlockCoverColorHex, UpdateSourceTrigger=PropertyChanged}" />
+                                        </StackPanel>
+                                        <CheckBox Grid.Column="6" Content="Đậm" IsChecked="{Binding EditBlockBold}" VerticalAlignment="Bottom" Margin="0,0,0,6" />
+                                    </Grid>
+                                    <ui:Button Appearance="Primary" Content="✔ Sửa khối chữ tại chỗ" Command="{Binding ApplyReplaceSelectedTextCommand}" HorizontalAlignment="Stretch" Margin="0,0,0,14" />
+
+                                    <Separator Margin="0,0,0,12" />
+
+                                    <TextBlock Text="2. Chèn chữ Tiếng Việt mới" FontWeight="Bold" FontSize="13" Margin="0,0,0,4" />
+                                    <TextBlock Text="Mẹo: Nhấn chuột lên vị trí bất kỳ trên trang xem trước để đặt tọa độ (chấm đỏ)." FontSize="11" Opacity="0.7" TextWrapping="Wrap" Margin="0,0,0,6" />
+                                    <ui:TextBox Text="{Binding InsertTextContent, UpdateSourceTrigger=PropertyChanged}"
+                                                PlaceholderText="Nhập nội dung chữ cần chèn..."
+                                                AcceptsReturn="True"
+                                                TextWrapping="Wrap"
+                                                MinHeight="60"
+                                                Margin="0,0,0,6" />
+                                    <Grid Margin="0,0,0,6">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="8" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock Text="{Binding PlacementXPercent, StringFormat='Tọa độ X: {0:F1}%'}" FontSize="11" />
+                                            <Slider Minimum="1" Maximum="95" Value="{Binding PlacementXPercent}" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2">
+                                            <TextBlock Text="{Binding PlacementYPercent, StringFormat='Tọa độ Y: {0:F1}%'}" FontSize="11" />
+                                            <Slider Minimum="1" Maximum="95" Value="{Binding PlacementYPercent}" />
+                                        </StackPanel>
+                                    </Grid>
+                                    <Grid Margin="0,0,0,8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="80" />
+                                            <ColumnDefinition Width="8" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="8" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock Text="Cỡ chữ" FontSize="11" Opacity="0.7" />
+                                            <ui:TextBox Text="{Binding InsertTextFontSize, UpdateSourceTrigger=PropertyChanged}" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2">
+                                            <TextBlock Text="Màu Hex" FontSize="11" Opacity="0.7" />
+                                            <ui:TextBox Text="{Binding InsertTextColorHex, UpdateSourceTrigger=PropertyChanged}" />
+                                        </StackPanel>
+                                        <CheckBox Grid.Column="4" Content="In đậm" IsChecked="{Binding InsertTextBold}" VerticalAlignment="Bottom" Margin="0,0,0,6" />
+                                    </Grid>
+                                    <ui:Button Appearance="Primary" Content="➕ Chèn chữ vào trang" Command="{Binding ApplyInsertTextCommand}" HorizontalAlignment="Stretch" />
+                                </StackPanel>
+                            </ScrollViewer>
+                        </TabItem>
+
+                        <!-- Tab 2: Insert Image / Signature -->
+                        <TabItem Header="Ảnh / Dấu">
+                            <StackPanel Margin="4,8">
+                                <TextBlock Text="Chèn ảnh, chữ ký hoặc con dấu vào trang" FontWeight="Bold" FontSize="13" Margin="0,0,0,8" />
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="6" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <ui:TextBox Grid.Column="0" Text="{Binding InsertImagePath}" IsReadOnly="True" PlaceholderText="Chọn tệp PNG / JPG..." />
+                                    <ui:Button Grid.Column="2" Content="Chọn ảnh..." Command="{Binding BrowseInsertImageCommand}" />
+                                </Grid>
+                                <TextBlock Text="{Binding PlacementXPercent, StringFormat='Vị trí X: {0:F1}% (nhấn trang để đặt nhanh)'}" FontSize="11.5" />
+                                <Slider Minimum="1" Maximum="95" Value="{Binding PlacementXPercent}" Margin="0,0,0,8" />
+
+                                <TextBlock Text="{Binding PlacementYPercent, StringFormat='Vị trí Y: {0:F1}%'}" FontSize="11.5" />
+                                <Slider Minimum="1" Maximum="95" Value="{Binding PlacementYPercent}" Margin="0,0,0,8" />
+
+                                <TextBlock Text="{Binding InsertImageWidthPercent, StringFormat='Chiều rộng ảnh: {0:F0}% chiều ngang trang'}" FontSize="11.5" />
+                                <Slider Minimum="5" Maximum="80" Value="{Binding InsertImageWidthPercent}" Margin="0,0,0,14" />
+
+                                <ui:Button Appearance="Primary" Content="🖼️ Chèn ảnh vào trang hiện tại" Command="{Binding ApplyInsertImageCommand}" HorizontalAlignment="Stretch" />
+                            </StackPanel>
+                        </TabItem>
+
+                        <!-- Tab 3: Straighten Skewed A4 Scan -->
+                        <TabItem Header="Căn chỉnh A4">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="4,8">
+                                <StackPanel>
+                                    <TextBlock Text="Căn chỉnh ảnh chụp bị lệch → Khổ A4 chuẩn" FontWeight="Bold" FontSize="13" TextWrapping="Wrap" Margin="0,0,0,6" />
+                                    <TextBlock Text="Tự nhận diện hoặc kéo 4 điểm tròn xanh khớp 4 góc tờ giấy trên ảnh chụp, sau đó hệ thống sẽ nắn phối cảnh phẳng thành A4 (210×297mm)."
+                                               FontSize="11.5"
+                                               Opacity="0.75"
+                                               TextWrapping="Wrap"
+                                               Margin="0,0,0,10" />
+
+                                    <CheckBox Content="Hiển thị khung 4 góc trên trang xem trước" IsChecked="{Binding IsPerspectiveMode}" Margin="0,0,0,8" />
+
+                                    <ui:Button Content="✨ Tự nhận diện 4 góc giấy A4" Command="{Binding AutoDetectA4CornersCommand}" HorizontalAlignment="Stretch" Margin="0,0,0,6" />
+                                    <ui:Button Content="📐 Tự dò góc nghiêng (Auto-Deskew)" Command="{Binding AutoDetectDeskewAngleCommand}" HorizontalAlignment="Stretch" Margin="0,0,0,6" />
+                                    <ui:Button Content="↺ Đặt lại 4 góc mặc định" Command="{Binding ResetQuadCornersCommand}" HorizontalAlignment="Stretch" Margin="0,0,0,10" />
+
+                                    <TextBlock Text="{Binding FineRotationDegrees, StringFormat='Xoay tinh chỉnh góc nghiêng: {0:+0.0;-0.0;0.0}°'}" FontSize="11.5" />
+                                    <Slider Minimum="-15" Maximum="15" TickFrequency="0.5" Value="{Binding FineRotationDegrees}" Margin="0,0,0,10" />
+
+                                    <CheckBox Content="Làm trắng nền giấy &amp; tăng nét chữ (Scan Enhance)" IsChecked="{Binding EnhanceWhitePaper}" Margin="0,0,0,6" />
+                                    <CheckBox Content="Xuất khổ A4 Ngang (Landscape)" IsChecked="{Binding StraightenToLandscape}" Margin="0,0,0,14" />
+
+                                    <ui:Button Appearance="Primary" Content="✅ Căn chỉnh trang này thành A4 chuẩn" Command="{Binding ApplyStraightenToA4Command}" HorizontalAlignment="Stretch" />
+                                </StackPanel>
+                            </ScrollViewer>
+                        </TabItem>
+
+                        <!-- Tab 4: Format, Watermark & Cut -->
+                        <TabItem Header="Định dạng">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="4,8">
+                                <StackPanel>
+                                    <TextBlock Text="1. Chuẩn hóa khổ giấy PDF" FontWeight="Bold" FontSize="13" Margin="0,0,0,6" />
+                                    <ComboBox ItemsSource="{Binding StandardPageSizes}" SelectedItem="{Binding SelectedTargetPageSize}" Margin="0,0,0,6" />
+                                    <CheckBox Content="Áp dụng cho toàn bộ các trang" IsChecked="{Binding StandardizeAllPages}" Margin="0,0,0,8" />
+                                    <ui:Button Appearance="Primary" Content="📐 Chuẩn hóa khổ giấy" Command="{Binding ApplyStandardizeFormatCommand}" HorizontalAlignment="Stretch" Margin="0,0,0,14" />
+
+                                    <Separator Margin="0,0,0,12" />
+
+                                    <TextBlock Text="2. Cắt / Tách trang ra PDF riêng" FontWeight="Bold" FontSize="13" Margin="0,0,0,6" />
+                                    <ui:TextBox Text="{Binding ExtractRangeSpec, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="vd: 1-2, 5" Margin="0,0,0,8" />
+                                    <ui:Button Content="✂️ Cắt khoảng trang thành PDF mới..." Command="{Binding ExtractPagesRangeCommand}" HorizontalAlignment="Stretch" Margin="0,0,0,14" />
+
+                                    <Separator Margin="0,0,0,12" />
+
+                                    <TextBlock Text="3. Đóng dấu Watermark chéo" FontWeight="Bold" FontSize="13" Margin="0,0,0,6" />
+                                    <ui:TextBox Text="{Binding WatermarkText, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6" />
+                                    <TextBlock Text="{Binding WatermarkOpacity, StringFormat='Độ mờ: {0:P0}'}" FontSize="11.5" />
+                                    <Slider Minimum="0.08" Maximum="0.85" Value="{Binding WatermarkOpacity}" Margin="0,0,0,8" />
+                                    <ui:Button Content="💧 Đóng dấu Watermark" Command="{Binding ApplyWatermarkCommand}" HorizontalAlignment="Stretch" />
+                                </StackPanel>
+                            </ScrollViewer>
+                        </TabItem>
+
+                        <!-- Tab 5: Offline Vietnamese OCR -->
+                        <TabItem Header="OCR Việt">
+                            <Grid Margin="4,8">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+
+                                <StackPanel Grid.Row="0" Margin="0,0,0,6">
+                                    <TextBlock Text="Quét OCR chuyển PDF → Văn bản Tiếng Việt" FontWeight="Bold" FontSize="13" />
+                                    <TextBlock Text="{Binding OcrSummaryBadge}" FontSize="11" Opacity="0.75" TextWrapping="Wrap" Margin="0,2,0,0" />
+                                </StackPanel>
+
+                                <CheckBox Grid.Row="1"
+                                          Content="Ép quét ảnh OCR (kể cả trang đã có lớp chữ)"
+                                          IsChecked="{Binding ForceOcrScan}"
+                                          Margin="0,0,0,6" />
+
+                                <UniformGrid Grid.Row="2" Columns="2" Margin="0,0,0,8">
+                                    <ui:Button Appearance="Primary" Content="🔍 Quét trang này" Command="{Binding RunOcrCurrentPageCommand}" Margin="0,0,3,0" HorizontalAlignment="Stretch" />
+                                    <ui:Button Content="📚 Quét toàn bộ PDF" Command="{Binding RunOcrWholeDocumentCommand}" Margin="3,0,0,0" HorizontalAlignment="Stretch" />
+                                </UniformGrid>
+
+                                <TextBox Grid.Row="3"
+                                         Text="{Binding OcrResultText, UpdateSourceTrigger=PropertyChanged}"
+                                         AcceptsReturn="True"
+                                         TextWrapping="Wrap"
+                                         VerticalScrollBarVisibility="Auto"
+                                         FontSize="12.5"
+                                         Padding="8"
+                                         Background="{DynamicResource AppCardBackgroundBrush}"
+                                         Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                         CaretBrush="{DynamicResource TextFillColorPrimaryBrush}" />
+
+                                <UniformGrid Grid.Row="4" Columns="2" Margin="0,8,0,0">
+                                    <ui:Button Content="📋 Sao chép" Command="{Binding CopyOcrTextCommand}" Margin="0,0,3,4" HorizontalAlignment="Stretch" />
+                                    <ui:Button Content="📄 Xuất .txt" Command="{Binding ExportOcrToTxtCommand}" Margin="3,0,0,4" HorizontalAlignment="Stretch" />
+                                    <ui:Button Content="📘 Xuất Word (.docx)" Command="{Binding ExportOcrToDocxCommand}" Margin="0,0,3,0" HorizontalAlignment="Stretch" />
+                                    <ui:Button Content="📕 Tạo PDF mới" Command="{Binding ExportOcrToPdfCommand}" Margin="3,0,0,0" HorizontalAlignment="Stretch" />
+                                </UniformGrid>
+                            </Grid>
+                        </TabItem>
+                    </TabControl>
+                </Border>
+            </Grid>
+
+            <!-- Status Bar -->
+            <Border Grid.Row="3"
+                    Padding="12,7"
+                    Background="{DynamicResource AppCardBackgroundBrush}"
+                    BorderBrush="{DynamicResource AppCardBorderBrush}"
+                    BorderThickness="0,1,0,0">
+                <TextBlock Text="{Binding StatusMessage}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+            </Border>
+        </Grid>
+    </Border>
+</Window>

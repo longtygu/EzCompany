@@ -327,17 +327,20 @@
                                        Margin="0,0,0,16" />
 
                             <TextBlock Text="Tên đăng nhập" Margin="0,0,0,4" />
-                            <ui:TextBox Text="{Binding LoginUsername, UpdateSourceTrigger=PropertyChanged}"
-                                        PlaceholderText="Nhập tên đăng nhập..." />
+                            <ui:TextBox x:Name="LoginUsernameBox"
+                                        Text="{Binding LoginUsername, UpdateSourceTrigger=PropertyChanged}"
+                                        PlaceholderText="Nhập tên đăng nhập..."
+                                        PreviewKeyDown="OfflineLoginInput_PreviewKeyDown" />
 
                             <TextBlock Text="Mật khẩu" Margin="0,12,0,4" />
                             <ui:PasswordBox x:Name="OfflineLoginPasswordBox"
-                                            PlaceholderText="Nhập mật khẩu..." />
+                                            PlaceholderText="Nhập mật khẩu..."
+                                            PreviewKeyDown="OfflineLoginInput_PreviewKeyDown" />
 
                             <ui:Button Margin="0,20,0,0"
                                        HorizontalAlignment="Stretch"
                                        Appearance="Primary"
-                                       Content="Đăng nhập vào Không gian làm việc"
+                                       Content="Đăng nhập vào Không gian làm việc (Enter)"
                                        IsEnabled="{Binding IsBusy, Converter={StaticResource InvBool}}"
                                        Click="OfflineLoginButton_Click" />
 

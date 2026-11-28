@@ -32,13 +32,13 @@ public static class AppearancePaletteBuilder
         Color baseCard = dark ? Color.FromRgb(0x2A, 0x2D, 0x35) : Color.FromRgb(0xFF, 0xFF, 0xFF);
         Color baseInner = dark ? Color.FromRgb(0x33, 0x37, 0x3F) : Color.FromRgb(0xF2, 0xF4, 0xF8);
 
-        double surfaceAlpha = solid ? 1.0 : material ? Math.Clamp(1.0 - (t / 0.70) * 0.85, 0.15, 1.0) : o;
-        double panelAlpha = solid ? 1.0 : material ? surfaceAlpha : o * 0.5;
+        double surfaceAlpha = solid ? 1.0 : o;
+        double panelAlpha = solid ? 1.0 : Math.Clamp(o * 0.30, 0.08, 0.45);
 
         Color windowSurface = WithAlpha(Mix(baseSurface, accent, 0.04), surfaceAlpha);
         Color panel = WithAlpha(Mix(basePanel, accent, tint * 0.5), panelAlpha);
         Color card = WithAlpha(Mix(baseCard, accent, tint), cardOpacity);
-        Color cardInner = WithAlpha(Mix(baseInner, accent, Math.Min(0.5, tint * 1.5)), Math.Max(0.5, cardOpacity));
+        Color cardInner = WithAlpha(Mix(baseInner, accent, Math.Min(0.5, tint * 1.5)), Math.Max(0.45, cardOpacity));
         Color cardBorder = WithAlpha(
             Mix(dark ? Colors.White : Colors.Black, accent, Math.Min(1.0, tint * 4.0)),
             (dark ? 0.16 : 0.10) + tint);

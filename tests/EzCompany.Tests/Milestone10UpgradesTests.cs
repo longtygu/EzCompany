@@ -70,7 +70,8 @@ public sealed class Milestone10UpgradesTests : IAsyncLifetime
             WindowOpacity = 0.30,
             BackdropType = "Blur"
         });
-        Assert.InRange(blurAt30.WindowSurface.A, (byte)37, (byte)39);
+        Assert.InRange(blurAt30.WindowSurface.A, (byte)75, (byte)78);
+        Assert.True(blurAt30.Panel.A < 60);
     }
 
     [Fact]
@@ -78,7 +79,7 @@ public sealed class Milestone10UpgradesTests : IAsyncLifetime
     {
         Exception? threadEx = null;
         string material = string.Empty;
-        Color compBg = default;
+        bool usesPerPixel = false;
         byte winBgAlpha = 0;
 
         Thread sta = new(() =>
@@ -110,7 +111,7 @@ public sealed class Milestone10UpgradesTests : IAsyncLifetime
                 nint hwnd = new WindowInteropHelper(window).Handle;
                 HwndSource? hs = HwndSource.FromHwnd(hwnd);
                 Assert.NotNull(hs?.CompositionTarget);
-                compBg = hs!.CompositionTarget!.BackgroundColor;
+                usesPerPixel = hs!.CompositionTarget!.UsesPerPixelOpacity;
 
                 window.Close();
             }
@@ -125,7 +126,7 @@ public sealed class Milestone10UpgradesTests : IAsyncLifetime
         sta.Join();
 
         Assert.Null(threadEx);
-        Assert.Equal(255, compBg.A);
+        Assert.True(usesPerPixel);
         Assert.Equal(255, winBgAlpha);
         Assert.Contains("Đặc", material, StringComparison.OrdinalIgnoreCase);
     }

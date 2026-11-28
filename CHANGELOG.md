@@ -2,6 +2,26 @@
 
 Tất cả thay đổi đáng chú ý của dự án **Ez Company** được ghi lại tại đây theo chuẩn [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) và [Semantic Versioning 2.0.0](https://semver.org/).
 
+## [0.7.0] - 2026-11-29 — True Per-Pixel Transparency, Enter Login/Chat, Legal 2-Pane Contract Studio & Office PDF Editor + Vietnamese OCR + A4 Straighten
+
+### Fixed
+- **Độ trong suốt cửa sổ thật trên cả Windows 10 & Windows 11 (`EzFluentWindow`, `WindowTransparencyHelper`, `AppearancePalette`, `AppearanceSettingsService`, `AccountAndAppearanceView`)**:
+  - Chuyển khung cửa sổ sang chế độ frameless per-pixel alpha (`WindowStyle=None` + `AllowsTransparency=True` + `WindowChrome` + `WM_GETMINMAXINFO` giữ taskbar khi Maximize) để thanh kéo **Độ trong suốt cửa sổ (`0%` Đặc → `95%` Trong suốt)** hoạt động thật, nhìn xuyên desktop/cửa sổ bên dưới độc lập với cấu hình OS Transparency Effects.
+
+### Added
+- **Đăng nhập nhanh & Chat bằng phím `Enter` (`MainWindow`, `ChatWorkspaceView`)**:
+  - Tự động đặt con trỏ vào ô đăng nhập, hỗ trợ nhấn `Enter` (kể cả khi đang bật bộ gõ tiếng Việt IME) tại ô tài khoản/mật khẩu để đăng nhập ngay không cần bấm chuột.
+  - Hoàn thiện phím `Enter` trong Chat nội bộ (tương thích tiếng Việt IME, giữ focus ô nhập sau khi gửi, nhấn `Enter` ở ô tìm kiếm để lọc ngay).
+- **Pháp chế — Cửa sổ So sánh & Chỉnh sửa Hợp đồng song song kiểu Adobe Lightroom (`ContractCompareEditorWindow`, `ContractCompareEditorViewModel`, `UniversalContractDocumentService`, `ContractDiffService`)**:
+  - Mở cửa sổ riêng với 2 khung con song song (File Mẫu bên trái, File Cần đối chiếu bên phải), khóa cuộn đồng bộ 2 bên, thanh thu phóng cỡ chữ và chuyển nhanh qua từng điểm khác biệt.
+  - Phủ màu trực quan 3 trạng thái: **Xanh lá nhẹ** (phần giống nhau), **Đỏ nhẹ + nhấn từ** (phần khác nhau), **Vàng nhẹ** (phần thiếu ở 1 trong 2 file).
+  - Hỗ trợ mọi tệp văn bản (`.docx`, `.txt`, `.rtf`, `.html`, `.md`, `.xml`, `.csv`, `.json`...) và **`.pdf`** (đọc lớp chữ + tự động quét **OCR Tiếng Việt offline** cho PDF ảnh scan), cho phép sửa trực tiếp từng dòng hoặc toàn văn 2 bên, chép điều khoản `Mẫu → Phải` / `Phải → Mẫu`, lưu ngược ra `.docx` / `.pdf` / `.txt` và xuất báo cáo `.html` / `.docx`.
+- **Văn phòng — Danh sách/Lịch sử PDF, Trình chỉnh sửa PDF chuyên dụng, Căn chỉnh ảnh A4 & OCR Tiếng Việt offline (`OfficePdfStudioView`, `PdfEditorWindow`, `PdfEditorViewModel`, `LocalPdfStudioService`, `PdfPageRendererService`, `VietnameseOcrService`, `DocumentPerspectiveService`)**:
+  - Giao diện chính hiển thị danh sách và lịch sử các tệp PDF trong Vault & lịch sử xử lý, cho phép tạo PDF mới (trang trắng hoặc văn bản), mở PDF từ máy hoặc nhấp đúp để mở **Cửa sổ Trình chỉnh sửa PDF chuyên dụng**.
+  - Bộ công cụ chỉnh sửa đầy đủ: cắt/tách trang, xóa trang, gộp thêm PDF, chèn trang trắng/ảnh, sắp xếp thứ tự trang, xoay 90°, **sửa khối chữ tại chỗ**, **chèn chữ Tiếng Việt mới** (nhấn chuột lên trang đặt tọa độ), **chèn ảnh/chữ ký/con dấu**, định dạng chuẩn hóa khổ giấy (`A4 Dọc`, `A4 Ngang`, `Letter`), đóng dấu Watermark và Hoàn tác (`Undo`).
+  - **Căn chỉnh ảnh chụp trong PDF về khổ A4 chuẩn (210×297mm)**: tự động nhận diện 4 góc tờ giấy + 4 điểm kéo thủ công trên trang xem trước + tự dò góc nghiêng (`Auto-Deskew`) + biến đổi phối cảnh Homography + làm trắng nền giấy (`Scan Enhance`).
+  - **Quét OCR chuyển PDF sang văn bản Tiếng Việt 100% offline** (nhúng sẵn mô hình Tesseract 5 LSTM `vie+eng`), cho phép quét trang hiện tại hoặc toàn bộ PDF, chỉnh sửa kết quả, sao chép hoặc xuất `.txt` / `.docx` / `.pdf` văn bản chuẩn.
+
 ## [0.6.0] - 2026-11-27 — Enterprise Suite (Tray/Startup, Avatars, Chat Upgrades, Tasks, Leave/Expense Approvals, Payslip PDF, Accounting Cashbook, Legal Contracts, Shared Vault, PDF Studio, KPI Charts & Auto-Backup)
 
 ### Added — Enterprise Suite 10 Upgrades & Fixes

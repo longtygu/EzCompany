@@ -91,17 +91,28 @@ public sealed class AppearancePaletteTests
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
     private static extern nint GetWindowLongPtr64(nint hWnd, int nIndex);
 
+    [DllImport("user32.dll")]
+    private static extern nint SendMessage(nint hWnd, uint msg, nint wParam, nint lParam);
+
     [Fact]
-    public void EzFluentWindow_And_WindowTransparencyHelper_ConfigureExtendedGlassAndClearLayeredStyle()
+    public void EzFluentWindow_And_WindowTransparencyHelper_EnablePerPixelTransparencyAndTitleBarHitTest()
     {
         Exception? threadEx = null;
         string blurMaterial = string.Empty;
         string noneMaterial = string.Empty;
         Color compBg = default;
-        Thickness glass = default;
+        bool usesPerPixel = false;
+        bool allowsTransparency = false;
+        WindowStyle winStyle = WindowStyle.SingleBorderWindow;
+        Thickness glass = new(-99);
+        Thickness resizeBorder = default;
         nint exStyle = 0;
+        byte opaqueAlpha = 0;
         byte blurSurfaceAlpha = 0;
         byte noneSurfaceAlpha = 0;
+        byte restoredAlpha = 0;
+        int hitTitle = 0;
+        int hitEdgeRight = 0;
 
         Thread sta = new(() =>
         {
@@ -109,15 +120,43 @@ public sealed class AppearancePaletteTests
             {
                 var window = new EzFluentWindow
                 {
-                    Width = 400,
-                    Height = 300,
-                    Left = -3200,
-                    Top = -3200,
+                    Width = 480,
+                    Height = 320,
+                    Left = 100,
+                    Top = 100,
                     ShowInTaskbar = false,
                     ShowActivated = false
                 };
 
+                window.Resources.MergedDictionaries.Add(new Wpf.Ui.Markup.ThemesDictionary());
+                window.Resources.MergedDictionaries.Add(new Wpf.Ui.Markup.ControlsDictionary());
+
+                var grid = new System.Windows.Controls.Grid();
+                grid.RowDefinitions.Add(new System.Windows.Controls.RowDefinition { Height = GridLength.Auto });
+                grid.RowDefinitions.Add(new System.Windows.Controls.RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+                var titleBar = new Wpf.Ui.Controls.TitleBar { Title = "Probe" };
+                System.Windows.Controls.Grid.SetRow(titleBar, 0);
+                grid.Children.Add(titleBar);
+                window.Content = grid;
+
                 window.Show();
+                allowsTransparency = window.AllowsTransparency;
+                winStyle = window.WindowStyle;
+
+                var frame = new System.Windows.Threading.DispatcherFrame();
+                System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(
+                    System.Windows.Threading.DispatcherPriority.ApplicationIdle,
+                    new Action(() => frame.Continue = false));
+                System.Windows.Threading.Dispatcher.PushFrame(frame);
+
+                AppearancePalette solidPalette = AppearancePaletteBuilder.Build(new AppearanceSettings
+                {
+                    IsDarkMode = true,
+                    WindowOpacity = 1.00,
+                    BackdropType = "Blur"
+                });
+                _ = WindowTransparencyHelper.Apply(window, solidPalette, "Blur", isDarkMode: true, forceOpaque: true);
+                opaqueAlpha = ((SolidColorBrush)window.Background).Color.A;
 
                 AppearancePalette blurPalette = AppearancePaletteBuilder.Build(new AppearanceSettings
                 {
@@ -134,8 +173,21 @@ public sealed class AppearancePaletteTests
                 HwndSource? hs = HwndSource.FromHwnd(hwnd);
                 Assert.NotNull(hs?.CompositionTarget);
                 compBg = hs!.CompositionTarget!.BackgroundColor;
-                glass = WindowChrome.GetWindowChrome(window).GlassFrameThickness;
+                usesPerPixel = hs.CompositionTarget.UsesPerPixelOpacity;
+                WindowChrome? chrome = WindowChrome.GetWindowChrome(window);
+                glass = chrome?.GlassFrameThickness ?? new Thickness(-99);
+                resizeBorder = chrome?.ResizeBorderThickness ?? default;
                 exStyle = GetWindowLongPtr64(hwnd, -20);
+
+                DpiScale dpi = VisualTreeHelper.GetDpi(window);
+                int tx = (int)Math.Round((window.Left + 200) * dpi.DpiScaleX);
+                int ty = (int)Math.Round((window.Top + 20) * dpi.DpiScaleY);
+                int ex = (int)Math.Round((window.Left + window.Width - 2) * dpi.DpiScaleX);
+                int ey = (int)Math.Round((window.Top + 160) * dpi.DpiScaleY);
+                nint titlePt = (nint)((ty << 16) | (tx & 0xFFFF));
+                nint edgePt = (nint)((ey << 16) | (ex & 0xFFFF));
+                hitTitle = SendMessage(hwnd, 0x0084, nint.Zero, titlePt).ToInt32();
+                hitEdgeRight = SendMessage(hwnd, 0x0084, nint.Zero, edgePt).ToInt32();
 
                 AppearancePalette nonePalette = AppearancePaletteBuilder.Build(new AppearanceSettings
                 {
@@ -146,6 +198,9 @@ public sealed class AppearancePaletteTests
                 });
                 noneMaterial = WindowTransparencyHelper.Apply(window, nonePalette, "None", isDarkMode: true);
                 noneSurfaceAlpha = ((SolidColorBrush)window.Background).Color.A;
+
+                _ = WindowTransparencyHelper.Apply(window, solidPalette, "None", isDarkMode: true, forceOpaque: true);
+                restoredAlpha = ((SolidColorBrush)window.Background).Color.A;
 
                 window.Close();
             }
@@ -160,12 +215,20 @@ public sealed class AppearancePaletteTests
         sta.Join();
 
         Assert.Null(threadEx);
+        Assert.True(allowsTransparency);
+        Assert.Equal(WindowStyle.None, winStyle);
+        Assert.True(usesPerPixel);
         Assert.Equal(Colors.Transparent, compBg);
-        Assert.Equal(new Thickness(-1), glass);
-        Assert.Equal(0, exStyle & 0x00080000);
-        Assert.InRange(blurSurfaceAlpha, (byte)68, (byte)70);
+        Assert.Equal(new Thickness(0), glass);
+        Assert.Equal(new Thickness(6), resizeBorder);
+        Assert.NotEqual(0, exStyle & 0x00080000);
+        Assert.Equal(255, opaqueAlpha);
+        Assert.InRange(blurSurfaceAlpha, (byte)101, (byte)103);
         Assert.InRange(noneSurfaceAlpha, (byte)101, (byte)103);
-        Assert.Contains("Blur", blurMaterial, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("Đặc", noneMaterial, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(255, restoredAlpha);
+        Assert.Equal(2, hitTitle);
+        Assert.Equal(11, hitEdgeRight);
+        Assert.Contains("Trong suốt", blurMaterial, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Trong suốt", noneMaterial, StringComparison.OrdinalIgnoreCase);
     }
 }

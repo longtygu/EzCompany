@@ -24,8 +24,120 @@
         </Grid>
 
         <TabControl Grid.Row="1">
-            <!-- Tab 1: Merge PDF -->
-            <TabItem Header="1. Gộp PDF">
+            <!-- Tab 1: PDF File List, History & Dedicated Editor Launcher -->
+            <TabItem Header="1. Danh sách &amp; Lịch sử PDF (Chỉnh sửa &amp; OCR)">
+                <Grid Margin="10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="2*" />
+                        <ColumnDefinition Width="12" />
+                        <ColumnDefinition Width="*" MinWidth="290" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Left: History & Available PDF Files -->
+                    <Grid Grid.Column="0">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <WrapPanel Grid.Row="0" Margin="0,0,0,8">
+                            <ui:TextBox Text="{Binding PdfSearchQuery, UpdateSourceTrigger=PropertyChanged}"
+                                        PlaceholderText="Tìm tên tệp PDF, nguồn Vault, thao tác..."
+                                        Width="240"
+                                        Margin="0,0,8,4" />
+                            <ui:Button Appearance="Primary" Content="✏️ Chỉnh sửa PDF đang chọn" Command="{Binding OpenSelectedPdfInEditorCommand}" Margin="0,0,6,4" />
+                            <ui:Button Content="📂 Mở PDF từ máy..." Command="{Binding OpenExternalPdfInEditorCommand}" Margin="0,0,6,4" />
+                            <ui:Button Content="🔄 Tải lại" Command="{Binding LoadManagedPdfsCommand}" Margin="0,0,6,4" />
+                            <ui:Button Content="📁 Mở thư mục" Command="{Binding OpenSelectedPdfFolderCommand}" Margin="0,0,0,4" />
+                        </WrapPanel>
+
+                        <DataGrid Grid.Row="1"
+                                  ItemsSource="{Binding ManagedPdfFiles}"
+                                  SelectedItem="{Binding SelectedManagedPdf}"
+                                  AutoGenerateColumns="False"
+                                  IsReadOnly="True"
+                                  MouseDoubleClick="ManagedPdfGrid_MouseDoubleClick">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Tên tệp PDF" Binding="{Binding FileName}" Width="*" />
+                                <DataGridTextColumn Header="Trang" Binding="{Binding PageCount}" Width="58" />
+                                <DataGridTextColumn Header="Dung lượng" Binding="{Binding SizeDisplay}" Width="86" />
+                                <DataGridTextColumn Header="Nguồn" Binding="{Binding SourceTag}" Width="110" />
+                                <DataGridTextColumn Header="Thao tác cuối" Binding="{Binding LastOperation}" Width="105" />
+                                <DataGridTextColumn Header="Cập nhật" Binding="{Binding ModifiedLocalDisplay}" Width="122" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+
+                        <TextBlock Grid.Row="2"
+                                   Text="Mẹo: Nhấp đúp vào bất kỳ tệp PDF nào trong danh sách (hoặc bấm 'Chỉnh sửa PDF đang chọn') để mở Cửa sổ Trình chỉnh sửa PDF chuyên dụng (cắt/xóa/gộp trang, sửa &amp; chèn chữ, chèn ảnh, căn chỉnh ảnh chụp A4 bị lệch, quét OCR Tiếng Việt)."
+                                   FontSize="11.5"
+                                   Opacity="0.72"
+                                   TextWrapping="Wrap"
+                                   Margin="0,8,0,0" />
+                    </Grid>
+
+                    <!-- Right: Quick Create New PDF + Quick Vietnamese OCR -->
+                    <Grid Grid.Column="2">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="10" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <Border Grid.Row="0" Padding="12" CornerRadius="8" Background="{DynamicResource ControlFillColorDefaultBrush}">
+                            <StackPanel>
+                                <TextBlock Text="➕ Tạo tệp PDF mới &amp; Mở sửa ngay" FontWeight="Bold" FontSize="13.5" Margin="0,0,0,6" />
+                                <Grid Margin="0,0,0,6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="8" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Khổ giấy:" VerticalAlignment="Center" Opacity="0.8" />
+                                    <ComboBox Grid.Column="2" ItemsSource="{Binding NewPdfSizes}" SelectedItem="{Binding NewPdfPageSize}" />
+                                </Grid>
+                                <ui:TextBox Text="{Binding NewPdfInitialText, UpdateSourceTrigger=PropertyChanged}"
+                                            PlaceholderText="Nội dung văn bản ban đầu (để trống nếu muốn tạo trang trắng)..."
+                                            AcceptsReturn="True"
+                                            TextWrapping="Wrap"
+                                            MinHeight="68"
+                                            MaxHeight="120"
+                                            Margin="0,0,0,8" />
+                                <ui:Button Appearance="Primary"
+                                           Content="Tạo PDF mới &amp; Mở Trình chỉnh sửa"
+                                           Command="{Binding CreateNewPdfAndEditCommand}"
+                                           HorizontalAlignment="Stretch" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Grid.Row="2" Padding="12" CornerRadius="8" Background="{DynamicResource ControlFillColorDefaultBrush}">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                </Grid.RowDefinitions>
+                                <TextBlock Grid.Row="0" Text="🔍 Quét OCR Tiếng Việt nhanh" FontWeight="Bold" FontSize="13.5" Margin="0,0,0,6" />
+                                <WrapPanel Grid.Row="1" Margin="0,0,0,8">
+                                    <ui:Button Appearance="Primary" Content="Quét PDF đang chọn" Command="{Binding QuickOcrSelectedPdfCommand}" Margin="0,0,6,0" />
+                                    <ui:Button Content="📋 Sao chép" Command="{Binding CopyQuickOcrCommand}" />
+                                </WrapPanel>
+                                <TextBox Grid.Row="2"
+                                         Text="{Binding QuickOcrOutput}"
+                                         IsReadOnly="False"
+                                         AcceptsReturn="True"
+                                         TextWrapping="Wrap"
+                                         VerticalScrollBarVisibility="Auto"
+                                         Padding="8"
+                                         FontSize="12" />
+                            </Grid>
+                        </Border>
+                    </Grid>
+                </Grid>
+            </TabItem>
+
+            <!-- Tab 2: Merge PDF -->
+            <TabItem Header="2. Gộp PDF">
                 <Grid Margin="10">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
@@ -55,8 +167,8 @@
                 </Grid>
             </TabItem>
 
-            <!-- Tab 2: Split PDF -->
-            <TabItem Header="2. Tách trang">
+            <!-- Tab 3: Split PDF -->
+            <TabItem Header="3. Tách trang">
                 <StackPanel Margin="12" MaxWidth="620" HorizontalAlignment="Left">
                     <TextBlock Text="Tệp PDF nguồn" Margin="0,0,0,4" />
                     <Grid Margin="0,0,0,8">
@@ -77,8 +189,8 @@
                 </StackPanel>
             </TabItem>
 
-            <!-- Tab 3: Rotate PDF -->
-            <TabItem Header="3. Xoay trang">
+            <!-- Tab 4: Rotate PDF -->
+            <TabItem Header="4. Xoay trang">
                 <StackPanel Margin="12" MaxWidth="620" HorizontalAlignment="Left">
                     <TextBlock Text="Tệp PDF nguồn" Margin="0,0,0,4" />
                     <Grid Margin="0,0,0,10">
@@ -101,8 +213,8 @@
                 </StackPanel>
             </TabItem>
 
-            <!-- Tab 4: Diagonal Watermark -->
-            <TabItem Header="4. Đóng dấu Watermark chéo">
+            <!-- Tab 5: Diagonal Watermark -->
+            <TabItem Header="5. Đóng dấu Watermark chéo">
                 <StackPanel Margin="12" MaxWidth="660" HorizontalAlignment="Left">
                     <TextBlock Text="Tệp PDF nguồn" Margin="0,0,0,4" />
                     <Grid Margin="0,0,0,10">
@@ -149,8 +261,8 @@
                 </StackPanel>
             </TabItem>
 
-            <!-- Tab 5: Images to PDF -->
-            <TabItem Header="5. Ảnh → PDF">
+            <!-- Tab 6: Images to PDF -->
+            <TabItem Header="6. Ảnh → PDF">
                 <Grid Margin="10">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
@@ -175,8 +287,8 @@
                 </Grid>
             </TabItem>
 
-            <!-- Tab 6: Stamp Signature / Seal Image -->
-            <TabItem Header="6. Chèn Chữ ký / Con dấu">
+            <!-- Tab 7: Stamp Signature / Seal Image -->
+            <TabItem Header="7. Chèn Chữ ký / Con dấu">
                 <StackPanel Margin="12" MaxWidth="660" HorizontalAlignment="Left">
                     <TextBlock Text="Tệp PDF gốc" Margin="0,0,0,4" />
                     <Grid Margin="0,0,0,10">

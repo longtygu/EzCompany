@@ -336,7 +336,8 @@
                                         Text="{Binding MessageSearchQuery, UpdateSourceTrigger=PropertyChanged}"
                                         PlaceholderText="Tìm tin nhắn..."
                                         Width="185"
-                                        VerticalAlignment="Center" />
+                                        VerticalAlignment="Center"
+                                        PreviewKeyDown="MessageSearchBox_PreviewKeyDown" />
                             <ui:Button Grid.Column="3"
                                        Appearance="Secondary"
                                        Content="Quản lý nhóm"

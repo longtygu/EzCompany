@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Input;
 using EzCompany.App.Controls;
 using EzCompany.App.Services;
 using EzCompany.App.ViewModels;
@@ -29,10 +30,40 @@ public partial class MainWindow : EzFluentWindow
         {
             appearance.ApplyToWindow(this);
             await viewModel.LoadStateAsync();
+            if (viewModel.IsInitialized && !viewModel.IsRecoveryMode)
+            {
+                if (string.IsNullOrWhiteSpace(viewModel.LoginUsername))
+                {
+                    LoginUsernameBox.Focus();
+                }
+                else
+                {
+                    OfflineLoginPasswordBox.Focus();
+                }
+            }
         };
     }
 
     private MainWindowViewModel ViewModel => (MainWindowViewModel)DataContext;
+
+    private async void OfflineLoginInput_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        bool isEnter = e.Key == Key.Enter ||
+                       (e.Key == Key.ImeProcessed && e.ImeProcessedKey == Key.Enter);
+        if (!isEnter || ViewModel.IsBusy)
+        {
+            return;
+        }
+
+        e.Handled = true;
+        if (ReferenceEquals(sender, LoginUsernameBox) && string.IsNullOrEmpty(OfflineLoginPasswordBox.Password))
+        {
+            OfflineLoginPasswordBox.Focus();
+            return;
+        }
+
+        await ViewModel.ExecuteOfflineLoginAsync(OfflineLoginPasswordBox.Password);
+    }
 
     private async void GenesisSubmitButton_Click(object sender, RoutedEventArgs e)
     {
