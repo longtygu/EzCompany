@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using EzCompany.Core.Abstractions;
 using EzCompany.Core.Data;
@@ -22,7 +23,7 @@ public sealed class PeerCollabSyncService : BackgroundService
     private readonly ISessionContext _session;
     private readonly ILogger<PeerCollabSyncService> _logger;
     private readonly SemaphoreSlim _syncLock = new(1, 1);
-    private readonly Dictionary<string, DateTimeOffset> _lastPeerChatPullUtc = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, DateTimeOffset> _lastPeerChatPullUtc = new(StringComparer.OrdinalIgnoreCase);
 
     public PeerCollabSyncService(
         IDbContextFactory<AppDbContext> appDbFactory,
@@ -63,12 +64,12 @@ public sealed class PeerCollabSyncService : BackgroundService
                 {
                     _ = await FlushPendingChatAsync(null, stoppingToken).ConfigureAwait(false);
 
-                    if (tickCount % 2 == 0)
+                    if (tickCount % 6 == 0)
                     {
                         await PullRecentChatFromOnlinePeersAsync(stoppingToken).ConfigureAwait(false);
                     }
 
-                    if (tickCount % 10 == 0)
+                    if (tickCount % 12 == 0)
                     {
                         await SyncTimelineAndBrandingOnceAsync(stoppingToken).ConfigureAwait(false);
                     }
@@ -107,23 +108,36 @@ public sealed class PeerCollabSyncService : BackgroundService
                         !string.Equals(p.MachineId, _paths.MachineId, StringComparison.OrdinalIgnoreCase))
             .ToArray();
 
-        foreach (DiscoveredPeer peer in peers)
+        if (peers.Length == 0)
         {
-            if (!_lastPeerChatPullUtc.TryGetValue(peer.MachineId, out DateTimeOffset sinceUtc))
-            {
-                sinceUtc = DateTimeOffset.UtcNow.AddDays(-7);
-            }
+            return;
+        }
 
+        using var throttle = new SemaphoreSlim(4, 4);
+        await Task.WhenAll(peers.Select(async peer =>
+        {
+            await throttle.WaitAsync(ct).ConfigureAwait(false);
             try
             {
+                if (!_lastPeerChatPullUtc.TryGetValue(peer.MachineId, out DateTimeOffset sinceUtc))
+                {
+                    sinceUtc = DateTimeOffset.UtcNow.AddDays(-7);
+                }
+
+                using var peerCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                peerCts.CancelAfter(TimeSpan.FromSeconds(3));
                 DateTimeOffset queryCutoff = sinceUtc.AddSeconds(-5);
-                _ = await _collabClient.PullChatHistoryFromPeerAsync(peer.Endpoint, queryCutoff, ct).ConfigureAwait(false);
+                _ = await _collabClient.PullChatHistoryFromPeerAsync(peer.Endpoint, queryCutoff, peerCts.Token).ConfigureAwait(false);
                 _lastPeerChatPullUtc[peer.MachineId] = DateTimeOffset.UtcNow;
             }
             catch
             {
             }
-        }
+            finally
+            {
+                throttle.Release();
+            }
+        })).ConfigureAwait(false);
     }
 
     private async Task SyncTimelineAndBrandingOnceAsync(CancellationToken ct)

@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using EzCompany.App.ViewModels;
 using EzCompany.Core.Data.Entities;
+using EzCompany.Core.Ui;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace EzCompany.App.Views;
@@ -20,15 +21,18 @@ public partial class WelcomeDashboardView : UserControl
 
         viewModel.RefreshRequested += (_, _) =>
         {
-            Dispatcher.InvokeAsync(async () => await viewModel.RefreshAsync());
+            Dispatcher.InvokeAsync(() =>
+                viewModel.RefreshAsync().SafeFireAndForget(context: "WelcomeDashboardView.RefreshRequested"));
         };
-        viewModel.OpenTimelineEditorRequested += async (_, plan) => await OpenTimelineEditorWindowAsync(plan);
+        viewModel.OpenTimelineEditorRequested += (_, plan) =>
+            OpenTimelineEditorWindowAsync(plan).SafeFireAndForget(context: "WelcomeDashboardView.OpenTimeline");
         ParallelTimeline.SizeChanged += (_, e) => _viewModel.UpdateTimelineViewportWidth(e.NewSize.Width);
-        Loaded += async (_, _) => await viewModel.RefreshAsync();
+        Loaded += (_, _) =>
+            viewModel.RefreshAsync().SafeFireAndForget(context: "WelcomeDashboardView.Loaded");
     }
 
-    private async void ParallelTimeline_PlanClicked(object? sender, TimelinePlanEntity plan) =>
-        await OpenTimelineEditorWindowAsync(plan);
+    private void ParallelTimeline_PlanClicked(object? sender, TimelinePlanEntity plan) =>
+        OpenTimelineEditorWindowAsync(plan).SafeFireAndForget(context: "WelcomeDashboardView.PlanClicked");
 
     private async Task OpenTimelineEditorWindowAsync(TimelinePlanEntity? plan)
     {
@@ -40,10 +44,12 @@ public partial class WelcomeDashboardView : UserControl
 
         if (win.DataContext is TimelineEditorViewModel editorVm)
         {
-            editorVm.PlansChanged += async (_, _) => await _viewModel.RefreshAsync();
+            editorVm.PlansChanged += (_, _) =>
+                _viewModel.RefreshAsync().SafeFireAndForget(context: "WelcomeDashboardView.PlansChanged");
         }
 
-        win.Closed += async (_, _) => await _viewModel.RefreshAsync();
+        win.Closed += (_, _) =>
+            _viewModel.RefreshAsync().SafeFireAndForget(context: "WelcomeDashboardView.EditorClosed");
         await win.InitializeAsync(plan);
         win.Show();
     }

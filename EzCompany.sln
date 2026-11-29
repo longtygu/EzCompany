@@ -30,6 +30,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "EzCompany.App", "src\EzComp
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "EzCompany.Tests", "tests\EzCompany.Tests\EzCompany.Tests.csproj", "{20000000-0000-0000-0000-000000000011}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "EzCompany.Core.Ui", "src\EzCompany.Core.Ui\EzCompany.Core.Ui.csproj", "{20000000-0000-0000-0000-000000000012}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -80,6 +82,10 @@ Global
 		{20000000-0000-0000-0000-000000000011}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{20000000-0000-0000-0000-000000000011}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{20000000-0000-0000-0000-000000000011}.Release|Any CPU.Build.0 = Release|Any CPU
+		{20000000-0000-0000-0000-000000000012}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{20000000-0000-0000-0000-000000000012}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{20000000-0000-0000-0000-000000000012}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{20000000-0000-0000-0000-000000000012}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -97,5 +103,6 @@ Global
 		{20000000-0000-0000-0000-000000000009} = {10000000-0000-0000-0000-000000000002}
 		{20000000-0000-0000-0000-000000000010} = {10000000-0000-0000-0000-000000000001}
 		{20000000-0000-0000-0000-000000000011} = {10000000-0000-0000-0000-000000000003}
+		{20000000-0000-0000-0000-000000000012} = {10000000-0000-0000-0000-000000000001}
 	EndGlobalSection
 EndGlobal

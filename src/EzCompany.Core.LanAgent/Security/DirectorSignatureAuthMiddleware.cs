@@ -29,6 +29,7 @@ public sealed class DirectorSignatureAuthMiddleware
         HttpContext context,
         LocalKeyStore keyStore,
         Ed25519Service ed25519,
+        PolicyEngine policyEngine,
         NonceReplayCache replayCache,
         IAuditLogger audit,
         IDbContextFactory<AppDbContext> appDbFactory,
@@ -44,7 +45,7 @@ public sealed class DirectorSignatureAuthMiddleware
 
         if (IsDeviceSignedRoute(path, context.Request.Method))
         {
-            await HandleDeviceSignedRequestAsync(context, ed25519, replayCache, audit, appDbFactory, timeProvider)
+            await HandleDeviceSignedRequestAsync(context, keyStore, ed25519, policyEngine, replayCache, audit, appDbFactory, timeProvider)
                 .ConfigureAwait(false);
             return;
         }
@@ -123,7 +124,9 @@ public sealed class DirectorSignatureAuthMiddleware
 
     private async Task HandleDeviceSignedRequestAsync(
         HttpContext context,
+        LocalKeyStore keyStore,
         Ed25519Service ed25519,
+        PolicyEngine policyEngine,
         NonceReplayCache replayCache,
         IAuditLogger audit,
         IDbContextFactory<AppDbContext> appDbFactory,
@@ -214,6 +217,28 @@ public sealed class DirectorSignatureAuthMiddleware
             }
         }
 
+        if (!path.StartsWith("/api/v1/account-recovery/", StringComparison.OrdinalIgnoreCase))
+        {
+            (bool certOk, string certCode, string certReason, PolicyPayload? certPayload) = VerifyDeviceCert(
+                context,
+                keyStore,
+                ed25519,
+                policyEngine,
+                company.CompanyId,
+                machineId,
+                devicePubB64,
+                nowUtc);
+
+            if (!certOk || certPayload is null)
+            {
+                await RejectAsync(context, audit, certCode, certReason).ConfigureAwait(false);
+                return;
+            }
+
+            context.Items["EzDeviceRole"] = certPayload.Role;
+            context.Items["EzDeviceUsername"] = certPayload.Username;
+        }
+
         byte[] bodyBytes = await ReadRequestBodyAsync(context).ConfigureAwait(false);
         string pathAndQuery = $"{context.Request.Path.Value}{context.Request.QueryString.Value}";
         string canonical = DeviceRequestSigner.BuildCanonicalString(
@@ -234,6 +259,77 @@ public sealed class DirectorSignatureAuthMiddleware
         context.Items["EzDeviceMachineId"] = machineId;
         context.Items["EzDevicePubKey"] = devicePubB64;
         await _next(context).ConfigureAwait(false);
+    }
+
+    private static (bool Ok, string Code, string Reason, PolicyPayload? Payload) VerifyDeviceCert(
+        HttpContext context,
+        LocalKeyStore keyStore,
+        Ed25519Service ed25519,
+        PolicyEngine policyEngine,
+        Guid expectedCompanyId,
+        string expectedMachineId,
+        string expectedDevicePubB64,
+        DateTimeOffset nowUtc)
+    {
+        if (!context.Request.Headers.TryGetValue(DeviceRequestSigner.DeviceCertHeader, out var certValues))
+        {
+            return (false, "MISSING_DEVICE_CERT", "Thiếu chứng chỉ thiết bị X-Ez-Device-Cert được Giám đốc ký.", null);
+        }
+
+        byte[]? pinnedRootPub = keyStore.LoadPinnedRootPublicKey();
+        if (pinnedRootPub is null || pinnedRootPub.Length != Ed25519Service.KeySizeBytes)
+        {
+            return (false, "MISSING_ROOT_KEY", "Máy nhận chưa ghim khóa công khai Root công ty.", null);
+        }
+
+        string certJson;
+        try
+        {
+            certJson = Encoding.UTF8.GetString(Convert.FromBase64String(certValues.ToString().Trim()));
+        }
+        catch (FormatException)
+        {
+            return (false, "INVALID_DEVICE_CERT", "Định dạng chứng chỉ thiết bị X-Ez-Device-Cert không hợp lệ.", null);
+        }
+
+        SignedPolicyDocument? doc = policyEngine.DeserializeDocument(certJson);
+        if (doc is null || string.IsNullOrWhiteSpace(doc.PayloadBase64) || string.IsNullOrWhiteSpace(doc.SignatureBase64))
+        {
+            return (false, "INVALID_DEVICE_CERT", "Cấu trúc chứng chỉ thiết bị không hợp lệ.", null);
+        }
+
+        byte[] payloadBytes;
+        byte[] certSigBytes;
+        PolicyPayload? payload;
+        try
+        {
+            payloadBytes = Convert.FromBase64String(doc.PayloadBase64);
+            certSigBytes = Convert.FromBase64String(doc.SignatureBase64);
+            payload = System.Text.Json.JsonSerializer.Deserialize<PolicyPayload>(payloadBytes);
+        }
+        catch
+        {
+            return (false, "INVALID_DEVICE_CERT", "Không thể giải mã payload chứng chỉ thiết bị.", null);
+        }
+
+        if (payload is null || !ed25519.Verify(pinnedRootPub, payloadBytes, certSigBytes))
+        {
+            return (false, "INVALID_DEVICE_CERT", "Chữ ký Root trên chứng chỉ thiết bị không hợp lệ.", null);
+        }
+
+        if (payload.CompanyId != expectedCompanyId ||
+            !string.Equals(payload.MachineId, expectedMachineId, StringComparison.Ordinal) ||
+            !string.Equals(payload.DevicePublicKey, expectedDevicePubB64, StringComparison.Ordinal))
+        {
+            return (false, "INVALID_DEVICE_CERT", "Chứng chỉ thiết bị không khớp CompanyId/MachineId/PublicKey.", null);
+        }
+
+        if (nowUtc > payload.ExpiresAtUtc.AddDays(1))
+        {
+            return (false, "EXPIRED_DEVICE_CERT", "Chứng chỉ thiết bị trên máy gửi đã hết hạn.", null);
+        }
+
+        return (true, string.Empty, string.Empty, payload);
     }
 
     private static bool IsDeviceSignedRoute(string path, string method) =>

@@ -2,6 +2,9 @@ using System.IO;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
+using DiffPlex;
+using DiffPlex.DiffBuilder;
+using DiffPlex.DiffBuilder.Model;
 using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Wordprocessing;
@@ -18,17 +21,20 @@ public sealed class ContractReportExporter
     private readonly ILocalStoragePaths _paths;
     private readonly ISessionContext _session;
     private readonly IAuditLogger _audit;
+    private readonly ContractDiffService _diffService;
 
     public ContractReportExporter(
         IDbContextFactory<AppDbContext> appDbFactory,
         ILocalStoragePaths paths,
         ISessionContext session,
-        IAuditLogger audit)
+        IAuditLogger audit,
+        ContractDiffService? diffService = null)
     {
         _appDbFactory = appDbFactory;
         _paths = paths;
         _session = session;
         _audit = audit;
+        _diffService = diffService ?? new ContractDiffService(new DocxTextExtractor());
     }
 
     public async Task<LegalContractReviewEntity> SaveToVaultAndDatabaseAsync(
@@ -170,6 +176,247 @@ public sealed class ContractReportExporter
 
         main.Document.Save();
         return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// Exports a Microsoft Word Track Changes (<c>w:ins</c> / <c>w:del</c>) redline document.
+    /// When <paramref name="originalDocxPath"/> is a <c>.docx</c> file, clones it to preserve original styles,
+    /// fonts, tables, headers, and footers while injecting revision markup inline.
+    /// </summary>
+    public async Task ExportTrackChangesDocxAsync(
+        string? originalDocxPath,
+        string outputDocxPath,
+        string leftText,
+        string rightText,
+        string? author = null,
+        CancellationToken ct = default)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outputDocxPath))!);
+        string revAuthor = string.IsNullOrWhiteSpace(author)
+            ? (string.IsNullOrWhiteSpace(_session.FullName) ? "Pháp chế Ez Company" : _session.FullName)
+            : author;
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+
+        ContractStudioDiffResult studioDiff = _diffService.CompareForStudio(leftText, rightText);
+        bool cloneSource = !string.IsNullOrWhiteSpace(originalDocxPath) &&
+                           File.Exists(originalDocxPath) &&
+                           originalDocxPath.EndsWith(".docx", StringComparison.OrdinalIgnoreCase);
+
+        if (cloneSource)
+        {
+            byte[] srcBytes = await File.ReadAllBytesAsync(originalDocxPath!, ct).ConfigureAwait(false);
+            await File.WriteAllBytesAsync(outputDocxPath, srcBytes, ct).ConfigureAwait(false);
+
+            await Task.Run(() => ApplyRevisionsToClonedDocx(outputDocxPath, studioDiff, revAuthor, now), ct).ConfigureAwait(false);
+            return;
+        }
+
+        await Task.Run(() => CreateFreshTrackChangesDocx(outputDocxPath, studioDiff, revAuthor, now), ct).ConfigureAwait(false);
+    }
+
+    private static void ApplyRevisionsToClonedDocx(
+        string outputDocxPath,
+        ContractStudioDiffResult diff,
+        string author,
+        DateTimeOffset now)
+    {
+        using WordprocessingDocument doc = WordprocessingDocument.Open(outputDocxPath, isEditable: true);
+        MainDocumentPart main = doc.MainDocumentPart ?? doc.AddMainDocumentPart();
+        main.Document ??= new Document(new Body());
+        Body body = main.Document.Body ?? main.Document.AppendChild(new Body());
+        var existingParagraphs = body.Elements<Paragraph>().ToList();
+        int revId = 1;
+
+        var rowsByOrigLine = diff.Rows
+            .Where(r => r.LeftLineNumber is int ln && ln >= 1)
+            .ToDictionary(r => r.LeftLineNumber!.Value - 1);
+
+        // Apply inline modifications & deletions to matching non-empty body paragraphs
+        var nonEmptyParagraphs = existingParagraphs.Where(p => !string.IsNullOrWhiteSpace(p.InnerText)).ToList();
+        for (int pIdx = 0; pIdx < nonEmptyParagraphs.Count; pIdx++)
+        {
+            if (!rowsByOrigLine.TryGetValue(pIdx, out ContractCompareRow? row))
+            {
+                continue;
+            }
+
+            if (row.Status == ContractCompareStatus.Matched)
+            {
+                continue;
+            }
+
+            Paragraph para = nonEmptyParagraphs[pIdx];
+            ParagraphProperties? savedPPr = para.ParagraphProperties?.CloneNode(true) as ParagraphProperties;
+            RunProperties? templateRPr = para.Elements<Run>().FirstOrDefault()?.RunProperties?.CloneNode(true) as RunProperties;
+
+            para.RemoveAllChildren();
+            if (savedPPr is not null)
+            {
+                para.AppendChild(savedPPr);
+            }
+
+            if (row.Status == ContractCompareStatus.MissingInRight)
+            {
+                para.AppendChild(BuildDeletedRun(row.LeftText, ref revId, author, now, templateRPr));
+            }
+            else if (row.Status == ContractCompareStatus.Different)
+            {
+                AppendInlineWordDiff(para, row.LeftText, row.RightText, ref revId, author, now, templateRPr);
+            }
+        }
+
+        // Insert brand-new clauses added only in Right file
+        SectionProperties? sectPr = body.Elements<SectionProperties>().LastOrDefault();
+        foreach (ContractCompareRow inserted in diff.Rows.Where(r => r.Status == ContractCompareStatus.MissingInLeft && !string.IsNullOrWhiteSpace(r.RightText)))
+        {
+            var newPara = new Paragraph(BuildInsertedRun(inserted.RightText, ref revId, author, now, null));
+            if (sectPr is not null)
+            {
+                body.InsertBefore(newPara, sectPr);
+            }
+            else
+            {
+                body.AppendChild(newPara);
+            }
+        }
+
+        main.Document.Save();
+    }
+
+    private static void CreateFreshTrackChangesDocx(
+        string outputDocxPath,
+        ContractStudioDiffResult diff,
+        string author,
+        DateTimeOffset now)
+    {
+        using WordprocessingDocument doc = WordprocessingDocument.Create(outputDocxPath, WordprocessingDocumentType.Document);
+        MainDocumentPart main = doc.AddMainDocumentPart();
+        main.Document = new Document();
+        Body body = main.Document.AppendChild(new Body());
+        int revId = 1;
+
+        foreach (ContractCompareRow row in diff.Rows)
+        {
+            var para = new Paragraph();
+            switch (row.Status)
+            {
+                case ContractCompareStatus.Matched:
+                    para.AppendChild(BuildPlainRun(row.RightText, null));
+                    break;
+                case ContractCompareStatus.MissingInRight:
+                    para.AppendChild(BuildDeletedRun(row.LeftText, ref revId, author, now, null));
+                    break;
+                case ContractCompareStatus.MissingInLeft:
+                    para.AppendChild(BuildInsertedRun(row.RightText, ref revId, author, now, null));
+                    break;
+                case ContractCompareStatus.Different:
+                    AppendInlineWordDiff(para, row.LeftText, row.RightText, ref revId, author, now, null);
+                    break;
+            }
+
+            body.AppendChild(para);
+        }
+
+        main.Document.Save();
+    }
+
+    private static void AppendInlineWordDiff(
+        Paragraph para,
+        string oldLine,
+        string newLine,
+        ref int revId,
+        string author,
+        DateTimeOffset now,
+        RunProperties? templateRPr)
+    {
+        var dmp = new Differ();
+        SideBySideDiffModel sbs = new SideBySideDiffBuilder(dmp).BuildDiffModel(oldLine, newLine);
+        var oldTokens = sbs.OldText.Lines.FirstOrDefault()?.SubPieces;
+        var newTokens = sbs.NewText.Lines.FirstOrDefault()?.SubPieces;
+
+        if (oldTokens is { Count: > 0 } && newTokens is { Count: > 0 })
+        {
+            foreach (DiffPiece piece in oldTokens.Where(p => p.Type is ChangeType.Deleted or ChangeType.Modified))
+            {
+                if (!string.IsNullOrEmpty(piece.Text))
+                {
+                    para.AppendChild(BuildDeletedRun(piece.Text, ref revId, author, now, templateRPr));
+                }
+            }
+
+            foreach (DiffPiece piece in newTokens)
+            {
+                if (string.IsNullOrEmpty(piece.Text))
+                {
+                    continue;
+                }
+
+                if (piece.Type is ChangeType.Inserted or ChangeType.Modified)
+                {
+                    para.AppendChild(BuildInsertedRun(piece.Text, ref revId, author, now, templateRPr));
+                }
+                else
+                {
+                    para.AppendChild(BuildPlainRun(piece.Text, templateRPr));
+                }
+            }
+
+            return;
+        }
+
+        if (!string.IsNullOrEmpty(oldLine))
+        {
+            para.AppendChild(BuildDeletedRun(oldLine, ref revId, author, now, templateRPr));
+        }
+
+        if (!string.IsNullOrEmpty(newLine))
+        {
+            para.AppendChild(BuildInsertedRun(newLine, ref revId, author, now, templateRPr));
+        }
+    }
+
+    private static Run BuildPlainRun(string text, RunProperties? templateRPr)
+    {
+        var run = new Run();
+        if (templateRPr is not null)
+        {
+            run.RunProperties = templateRPr.CloneNode(true) as RunProperties;
+        }
+
+        run.AppendChild(new Text(text) { Space = SpaceProcessingModeValues.Preserve });
+        return run;
+    }
+
+    private static DeletedRun BuildDeletedRun(string text, ref int revId, string author, DateTimeOffset now, RunProperties? templateRPr)
+    {
+        var run = new Run();
+        RunProperties rPr = templateRPr?.CloneNode(true) as RunProperties ?? new RunProperties();
+        rPr.AppendChild(new Color { Val = "DC2626" });
+        run.RunProperties = rPr;
+        run.AppendChild(new DeletedText(text) { Space = SpaceProcessingModeValues.Preserve });
+
+        return new DeletedRun(run)
+        {
+            Id = (revId++).ToString(),
+            Author = author,
+            Date = now.UtcDateTime
+        };
+    }
+
+    private static InsertedRun BuildInsertedRun(string text, ref int revId, string author, DateTimeOffset now, RunProperties? templateRPr)
+    {
+        var run = new Run();
+        RunProperties rPr = templateRPr?.CloneNode(true) as RunProperties ?? new RunProperties();
+        rPr.AppendChild(new Color { Val = "16A34A" });
+        run.RunProperties = rPr;
+        run.AppendChild(new Text(text) { Space = SpaceProcessingModeValues.Preserve });
+
+        return new InsertedRun(run)
+        {
+            Id = (revId++).ToString(),
+            Author = author,
+            Date = now.UtcDateTime
+        };
     }
 
     private static void AppendParagraph(Body body, string text, bool bold = false)

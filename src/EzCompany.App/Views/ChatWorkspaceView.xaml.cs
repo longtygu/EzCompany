@@ -7,6 +7,7 @@ using System.Windows.Threading;
 using EzCompany.App.Services;
 using EzCompany.App.ViewModels;
 using EzCompany.Core.Abstractions;
+using EzCompany.Core.Ui;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace EzCompany.App.Views;
@@ -35,33 +36,36 @@ public partial class ChatWorkspaceView : UserControl
 
         _pollTimer = new DispatcherTimer
         {
-            Interval = TimeSpan.FromSeconds(1)
+            Interval = TimeSpan.FromSeconds(5)
         };
-        _pollTimer.Tick += async (_, _) => await _viewModel.PollIncrementalAsync();
+        _pollTimer.Tick += (_, _) =>
+            _viewModel.PollIncrementalAsync().SafeFireAndForget(context: "ChatWorkspaceView.PollTick");
 
         _viewModel.RefreshRequested += (_, _) =>
         {
-            Dispatcher.InvokeAsync(async () => await _viewModel.PollIncrementalAsync());
+            Dispatcher.InvokeAsync(() =>
+                _viewModel.PollIncrementalAsync().SafeFireAndForget(context: "ChatWorkspaceView.Refresh"));
         };
         _viewModel.AvatarRefreshRequested += (_, _) =>
         {
-            Dispatcher.InvokeAsync(async () => await _viewModel.RefreshPeerPresenceAsync());
+            Dispatcher.InvokeAsync(() =>
+                _viewModel.RefreshPeerPresenceAsync().SafeFireAndForget(context: "ChatWorkspaceView.Presence"));
         };
         _viewModel.ScrollToBottomRequested += (_, _) =>
         {
             Dispatcher.InvokeAsync(() => MessageScrollViewer.ScrollToEnd());
         };
-        _viewModel.OpenCreateGroupWindowRequested += async (_, _) =>
+        _viewModel.OpenCreateGroupWindowRequested += (_, _) =>
         {
-            await OpenCreateGroupWindowAsync();
+            OpenCreateGroupWindowAsync().SafeFireAndForget(context: "ChatWorkspaceView.OpenCreateGroup");
         };
-        _viewModel.OpenManageGroupWindowRequested += async (_, _) =>
+        _viewModel.OpenManageGroupWindowRequested += (_, _) =>
         {
-            await OpenManageGroupWindowAsync();
+            OpenManageGroupWindowAsync().SafeFireAndForget(context: "ChatWorkspaceView.OpenManageGroup");
         };
-        _viewModel.PreviewImageRequested += async (_, msgItem) =>
+        _viewModel.PreviewImageRequested += (_, msgItem) =>
         {
-            await OpenImagePreviewWindowAsync(msgItem);
+            OpenImagePreviewWindowAsync(msgItem).SafeFireAndForget(context: "ChatWorkspaceView.PreviewImage");
         };
         _viewModel.ToggleDetachRequested += (_, _) =>
         {
@@ -75,26 +79,9 @@ public partial class ChatWorkspaceView : UserControl
             }
         };
 
-        Loaded += async (_, _) =>
+        Loaded += (_, _) =>
         {
-            SuppressDisposeOnUnload = false;
-            _popupService.IsChatViewActive = true;
-            _popupService.ActiveViewingConversationId = _viewModel.SelectedConversation?.Id;
-
-            if (!_hasInitializedOnce)
-            {
-                _hasInitializedOnce = true;
-                await _viewModel.RefreshAllAsync();
-            }
-            else
-            {
-                await _viewModel.PollIncrementalAsync();
-            }
-
-            if (!_pollTimer.IsEnabled)
-            {
-                _pollTimer.Start();
-            }
+            OnLoadedAsync().SafeFireAndForget(context: "ChatWorkspaceView.Loaded");
         };
 
         Unloaded += (_, _) =>
@@ -112,6 +99,28 @@ public partial class ChatWorkspaceView : UserControl
     }
 
     public bool SuppressDisposeOnUnload { get; set; }
+
+    private async Task OnLoadedAsync()
+    {
+        SuppressDisposeOnUnload = false;
+        _popupService.IsChatViewActive = true;
+        _popupService.ActiveViewingConversationId = _viewModel.SelectedConversation?.Id;
+
+        if (!_hasInitializedOnce)
+        {
+            _hasInitializedOnce = true;
+            await _viewModel.RefreshAllAsync();
+        }
+        else
+        {
+            await _viewModel.PollIncrementalAsync();
+        }
+
+        if (!_pollTimer.IsEnabled)
+        {
+            _pollTimer.Start();
+        }
+    }
 
     private async Task OpenCreateGroupWindowAsync()
     {
@@ -200,17 +209,22 @@ public partial class ChatWorkspaceView : UserControl
         await Task.CompletedTask;
     }
 
-    private async void MessageInputBox_PreviewKeyDown(object sender, KeyEventArgs e)
+    private void MessageInputBox_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         bool isEnter = e.Key == Key.Enter ||
                        (e.Key == Key.ImeProcessed && e.ImeProcessedKey == Key.Enter);
         if (isEnter && (Keyboard.Modifiers & ModifierKeys.Shift) == 0)
         {
             e.Handled = true;
-            _viewModel.MessageDraft = MessageInputBox.Text ?? string.Empty;
-            await _viewModel.SendMessageAsync();
-            MessageInputBox.Focus();
+            SendFromEnterAsync().SafeFireAndForget(context: "ChatWorkspaceView.EnterSend");
         }
+    }
+
+    private async Task SendFromEnterAsync()
+    {
+        _viewModel.MessageDraft = MessageInputBox.Text ?? string.Empty;
+        await _viewModel.SendMessageAsync();
+        MessageInputBox.Focus();
     }
 
     private void MessageSearchBox_PreviewKeyDown(object sender, KeyEventArgs e)

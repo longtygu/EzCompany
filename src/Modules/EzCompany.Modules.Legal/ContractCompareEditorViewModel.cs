@@ -11,7 +11,9 @@ public sealed partial class ContractCompareEditorViewModel : ObservableObject
     private readonly UniversalContractDocumentService _docService;
     private readonly ContractDiffService _diffService;
     private readonly ContractReportExporter _exporter;
+    private readonly ContractTemplateLibraryService _templateLibrary;
 
+    private readonly Stack<(string Left, string Right)> _undoHistory = new();
     private List<ContractCompareRow> _allRows = [];
     private IReadOnlyList<int> _changeIndices = [];
     private int _changeCursor = -1;
@@ -19,14 +21,22 @@ public sealed partial class ContractCompareEditorViewModel : ObservableObject
     public ContractCompareEditorViewModel(
         UniversalContractDocumentService docService,
         ContractDiffService diffService,
-        ContractReportExporter exporter)
+        ContractReportExporter exporter,
+        ContractTemplateLibraryService templateLibrary)
     {
         _docService = docService;
         _diffService = diffService;
         _exporter = exporter;
+        _templateLibrary = templateLibrary;
+        RefreshTemplateLibrary();
     }
 
     public ObservableCollection<ContractCompareRow> VisibleRows { get; } = [];
+    public ObservableCollection<ContractTemplateItem> Templates { get; } = [];
+
+    [ObservableProperty] private ContractTemplateItem? _selectedTemplate;
+    [ObservableProperty] private bool _hasUnsavedChanges;
+    [ObservableProperty] private bool _canUndoCompare;
 
     [ObservableProperty] private string _leftFilePath = string.Empty;
     [ObservableProperty] private string _rightFilePath = string.Empty;
@@ -164,6 +174,108 @@ public sealed partial class ContractCompareEditorViewModel : ObservableObject
         StatusMessage = $"Đối chiếu hoàn tất: {MatchedCount} dòng giống nhau (xanh), {DifferentCount} dòng khác nhau (đỏ), {MissingCount} dòng thiếu 1 bên (vàng).";
     }
 
+    public Task LoadDroppedFileAsync(bool isLeft, string filePath) =>
+        isLeft ? LoadLeftAndRecompareAsync(filePath) : LoadRightAndRecompareAsync(filePath);
+
+    private async Task LoadLeftAndRecompareAsync(string filePath)
+    {
+        await LoadLeftFileCoreAsync(filePath);
+        _undoHistory.Clear();
+        CanUndoCompare = false;
+        HasUnsavedChanges = false;
+        RecomputeDiff();
+    }
+
+    private async Task LoadRightAndRecompareAsync(string filePath)
+    {
+        await LoadRightFileCoreAsync(filePath);
+        _undoHistory.Clear();
+        CanUndoCompare = false;
+        HasUnsavedChanges = false;
+        RecomputeDiff();
+    }
+
+    [RelayCommand]
+    public void RefreshTemplateLibrary()
+    {
+        Templates.Clear();
+        foreach (ContractTemplateItem t in _templateLibrary.ListTemplates())
+        {
+            Templates.Add(t);
+        }
+
+        if (SelectedTemplate is null && Templates.Count > 0)
+        {
+            SelectedTemplate = Templates[0];
+        }
+    }
+
+    [RelayCommand]
+    private async Task LoadSelectedTemplateToLeftAsync()
+    {
+        if (SelectedTemplate is null || !File.Exists(SelectedTemplate.FilePath))
+        {
+            StatusMessage = "Chọn một hợp đồng mẫu trong thư viện trước khi nạp.";
+            return;
+        }
+
+        await LoadLeftAndRecompareAsync(SelectedTemplate.FilePath);
+    }
+
+    [RelayCommand]
+    private async Task SaveLeftAsTemplateAsync()
+    {
+        if (string.IsNullOrWhiteSpace(LeftFullText))
+        {
+            StatusMessage = "Khung Trái chưa có nội dung để lưu làm Mẫu công ty.";
+            return;
+        }
+
+        string baseName = string.IsNullOrWhiteSpace(LeftFilePath)
+            ? $"MauHopDong_{DateTime.Now:yyyyMMdd_HHmm}"
+            : Path.GetFileNameWithoutExtension(LeftFilePath);
+
+        ContractTemplateItem saved = File.Exists(LeftFilePath)
+            ? await _templateLibrary.SaveTemplateFromFileAsync(LeftFilePath, baseName)
+            : await _templateLibrary.SaveTemplateFromTextAsync(baseName, LeftFullText);
+
+        RefreshTemplateLibrary();
+        SelectedTemplate = Templates.FirstOrDefault(x => string.Equals(x.FilePath, saved.FilePath, StringComparison.OrdinalIgnoreCase));
+        StatusMessage = $"Đã lưu mẫu '{saved.DisplayLabel}' vào Thư viện Mẫu Pháp chế.";
+    }
+
+    [RelayCommand]
+    private void DeleteSelectedTemplate()
+    {
+        if (SelectedTemplate is null) return;
+        string name = SelectedTemplate.DisplayLabel;
+        if (_templateLibrary.DeleteTemplate(SelectedTemplate.FilePath))
+        {
+            RefreshTemplateLibrary();
+            StatusMessage = $"Đã xóa mẫu '{name}' khỏi Thư viện Mẫu.";
+        }
+    }
+
+    [RelayCommand]
+    private void UndoCompareEdit()
+    {
+        if (_undoHistory.Count == 0) return;
+        (string left, string right) = _undoHistory.Pop();
+        CanUndoCompare = _undoHistory.Count > 0;
+        LeftFullText = left;
+        RightFullText = right;
+        HasUnsavedChanges = true;
+        RecomputeDiff();
+        StatusMessage = "Đã hoàn tác chỉnh sửa hợp đồng gần nhất.";
+    }
+
+    private void PushUndoSnapshot()
+    {
+        _undoHistory.Push((LeftFullText, RightFullText));
+        CanUndoCompare = true;
+        HasUnsavedChanges = true;
+    }
+
     [RelayCommand]
     private void NextChange() => JumpChange(1);
 
@@ -179,6 +291,7 @@ public sealed partial class ContractCompareEditorViewModel : ObservableObject
             return;
         }
 
+        PushUndoSnapshot();
         LeftFullText = ApplyLineMutation(LeftFullText, SelectedRow.LeftLineNumber, EditLeftLineText, insertAtEndIfMissing: true);
         RecomputeDiff();
         StatusMessage = "Đã cập nhật nội dung dòng ở File Trái và đối chiếu lại.";
@@ -193,6 +306,7 @@ public sealed partial class ContractCompareEditorViewModel : ObservableObject
             return;
         }
 
+        PushUndoSnapshot();
         RightFullText = ApplyLineMutation(RightFullText, SelectedRow.RightLineNumber, EditRightLineText, insertAtEndIfMissing: true);
         RecomputeDiff();
         StatusMessage = "Đã cập nhật nội dung dòng ở File Phải và đối chiếu lại.";
@@ -206,14 +320,13 @@ public sealed partial class ContractCompareEditorViewModel : ObservableObject
             return;
         }
 
+        PushUndoSnapshot();
         if (SelectedRow.Status == ContractCompareStatus.MissingInLeft)
         {
-            // Delete the extra line from Right
             RightFullText = RemoveLine(RightFullText, SelectedRow.RightLineNumber);
         }
         else if (SelectedRow.Status == ContractCompareStatus.MissingInRight)
         {
-            // Insert template line into Right at approximate position
             RightFullText = InsertLineNear(RightFullText, SelectedRow.LeftLineNumber ?? 1, SelectedRow.LeftText);
         }
         else
@@ -233,6 +346,7 @@ public sealed partial class ContractCompareEditorViewModel : ObservableObject
             return;
         }
 
+        PushUndoSnapshot();
         if (SelectedRow.Status == ContractCompareStatus.MissingInRight)
         {
             LeftFullText = RemoveLine(LeftFullText, SelectedRow.LeftLineNumber);
@@ -259,6 +373,7 @@ public sealed partial class ContractCompareEditorViewModel : ObservableObject
             return;
         }
 
+        PushUndoSnapshot();
         RightFullText = RemoveLine(RightFullText, SelectedRow.RightLineNumber);
         RecomputeDiff();
         StatusMessage = "Đã xóa dòng đang chọn ở File Phải.";
@@ -274,6 +389,37 @@ public sealed partial class ContractCompareEditorViewModel : ObservableObject
     private async Task SaveRightFileAsync()
     {
         await SaveSideFileAsync(isLeft: false);
+    }
+
+    [RelayCommand]
+    private async Task ExportTrackChangesDocxAsync()
+    {
+        var dlg = new SaveFileDialog
+        {
+            Title = "Xuất Word Track Changes giữ định dạng (Redline Pháp chế)",
+            Filter = "Word Document (*.docx)|*.docx",
+            FileName = $"TrackChanges_{DateTime.Now:yyyyMMdd_HHmm}.docx"
+        };
+
+        if (dlg.ShowDialog() != true) return;
+        IsBusy = true;
+        try
+        {
+            await _exporter.ExportTrackChangesDocxAsync(
+                LeftFilePath,
+                dlg.FileName,
+                LeftFullText,
+                RightFullText);
+            StatusMessage = $"Đã xuất Word Track Changes (giữ nguyên định dạng gốc): {dlg.FileName}";
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"Lỗi xuất Track Changes: {ex.Message}";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
     }
 
     [RelayCommand]
@@ -402,6 +548,7 @@ public sealed partial class ContractCompareEditorViewModel : ObservableObject
                 RightFileLabel = Path.GetFileName(dlg.FileName);
             }
 
+            HasUnsavedChanges = false;
             OnPropertyChanged(nameof(WindowTitle));
             StatusMessage = $"Đã lưu tệp thành công: {dlg.FileName}";
         }

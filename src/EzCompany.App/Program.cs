@@ -177,6 +177,8 @@ public static class Program
                 services.AddSingleton<AppDiagnosticsAndRepairService>();
                 services.AddSingleton<AttendanceExcelExporter>();
                 services.AddSingleton<ReadOnlyDbInspectorService>();
+                services.AddSingleton<GlobalQuickSearchService>();
+                services.AddTransient<QuickSearchWindow>();
                 services.AddTransient<MainWindowViewModel>();
                 services.AddTransient<MainWindow>();
                 services.AddTransient<WorkspaceWindowViewModel>();

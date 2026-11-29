@@ -25,6 +25,7 @@ public sealed class LanTaskClient
     private readonly LocalKeyStore _keyStore;
     private readonly ILanDiscoveryService _discovery;
     private readonly DeviceRequestSigner _deviceSigner;
+    private readonly LanTransportCipher _cipher;
 
     public LanTaskClient(
         IHttpClientFactory httpFactory,
@@ -33,7 +34,8 @@ public sealed class LanTaskClient
         ISessionContext session,
         LocalKeyStore keyStore,
         ILanDiscoveryService discovery,
-        DeviceRequestSigner deviceSigner)
+        DeviceRequestSigner deviceSigner,
+        LanTransportCipher cipher)
     {
         _httpFactory = httpFactory;
         _appDbFactory = appDbFactory;
@@ -42,6 +44,7 @@ public sealed class LanTaskClient
         _keyStore = keyStore;
         _discovery = discovery;
         _deviceSigner = deviceSigner;
+        _cipher = cipher;
     }
 
     public async Task<IReadOnlyList<PeerDirectoryEntryDto>> GetCompanyPeerDirectoryAsync(CancellationToken ct = default)
@@ -234,13 +237,14 @@ public sealed class LanTaskClient
                 RecurrenceRule: task.RecurrenceRule);
 
             string baseUrl = NormalizeBaseUrl(targetEndpoint);
-            byte[] bodyBytes = JsonSerializer.SerializeToUtf8Bytes(payload);
+            byte[]? bodyBytes = JsonSerializer.SerializeToUtf8Bytes(payload);
             using var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/v1/tasks/sync")
             {
                 Content = new ByteArrayContent(bodyBytes)
             };
             req.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
-            _deviceSigner.SignHttpRequest(req, bodyBytes, devicePriv, devicePub, task.CompanyId, _paths.MachineId);
+            _cipher.TryEncryptOutgoingRequest(req, ref bodyBytes, task.CompanyId, _keyStore);
+            _deviceSigner.SignHttpRequest(req, bodyBytes, devicePriv, devicePub, task.CompanyId, _paths.MachineId, signedPolicyLicenseJson: senderPolicyJson);
 
             using HttpClient client = _httpFactory.CreateClient("EzLan");
             using HttpResponseMessage resp = await client.SendAsync(req, ct).ConfigureAwait(false);
@@ -250,7 +254,8 @@ public sealed class LanTaskClient
                 throw new InvalidOperationException($"Đồng bộ công việc thất bại ({(int)resp.StatusCode}): {err}");
             }
 
-            return await resp.Content.ReadFromJsonAsync<TaskSyncAckDto>(cancellationToken: ct).ConfigureAwait(false)
+            return await _cipher.ReadDecryptedJsonAsync<TaskSyncAckDto>(resp, "POST", "/api/v1/tasks/sync", task.CompanyId, _keyStore, ct)
+                .ConfigureAwait(false)
                 ?? new TaskSyncAckDto(true, "Đã đồng bộ.");
         }
         finally
@@ -281,22 +286,25 @@ public sealed class LanTaskClient
             .Where(p => p.IsDirector && string.Equals(p.CompanyId, companyIdStr, StringComparison.OrdinalIgnoreCase))
             .ToArray();
 
+        string? certJson = _keyStore.LoadPolicyLicenseJson();
         try
         {
             var dto = new ProfileUpdateNotificationDto(_paths.MachineId, newUsername, newFullName);
-            byte[] bodyBytes = JsonSerializer.SerializeToUtf8Bytes(dto);
+            byte[] rawBody = JsonSerializer.SerializeToUtf8Bytes(dto);
 
             foreach (DiscoveredPeer director in directors)
             {
                 try
                 {
                     string baseUrl = NormalizeBaseUrl(director.Endpoint);
+                    byte[]? bodyBytes = rawBody;
                     using var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/v1/peers/profile-update")
                     {
                         Content = new ByteArrayContent(bodyBytes)
                     };
                     req.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
-                    _deviceSigner.SignHttpRequest(req, bodyBytes, devicePriv, devicePub, _session.CompanyId, _paths.MachineId);
+                    _cipher.TryEncryptOutgoingRequest(req, ref bodyBytes, _session.CompanyId, _keyStore);
+                    _deviceSigner.SignHttpRequest(req, bodyBytes, devicePriv, devicePub, _session.CompanyId, _paths.MachineId, signedPolicyLicenseJson: certJson);
 
                     using HttpClient client = _httpFactory.CreateClient("EzLan");
                     using HttpResponseMessage _ = await client.SendAsync(req, ct).ConfigureAwait(false);
@@ -324,17 +332,21 @@ public sealed class LanTaskClient
             return [];
         }
 
+        string? certJson = _keyStore.LoadPolicyLicenseJson();
         try
         {
             string baseUrl = NormalizeBaseUrl(directorEndpoint);
             using var req = new HttpRequestMessage(HttpMethod.Get, $"{baseUrl}/api/v1/peers/directory");
-            _deviceSigner.SignHttpRequest(req, null, devicePriv, devicePub, companyId, _paths.MachineId);
+            byte[]? emptyBody = null;
+            _cipher.TryEncryptOutgoingRequest(req, ref emptyBody, companyId, _keyStore);
+            _deviceSigner.SignHttpRequest(req, null, devicePriv, devicePub, companyId, _paths.MachineId, signedPolicyLicenseJson: certJson);
 
             using HttpClient client = _httpFactory.CreateClient("EzLan");
             using HttpResponseMessage resp = await client.SendAsync(req, ct).ConfigureAwait(false);
             resp.EnsureSuccessStatusCode();
 
-            return await resp.Content.ReadFromJsonAsync<List<PeerDirectoryEntryDto>>(cancellationToken: ct).ConfigureAwait(false)
+            return await _cipher.ReadDecryptedJsonAsync<List<PeerDirectoryEntryDto>>(resp, "GET", "/api/v1/peers/directory", companyId, _keyStore, ct)
+                .ConfigureAwait(false)
                 ?? [];
         }
         finally

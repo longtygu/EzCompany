@@ -2,6 +2,30 @@
 
 Tất cả thay đổi đáng chú ý của dự án **Ez Company** được ghi lại tại đây theo chuẩn [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) và [Semantic Versioning 2.0.0](https://semver.org/).
 
+## [0.8.0] - 2026-11-30 — Security Hardening, Studio Upgrades, Quick Search (`Ctrl+K`) & Clean Publish
+
+### Security & Performance (Gói A)
+- **Zero-Trust Offline Device Certificate (`X-Ez-Device-Cert`) & Root Key Verification (`DeviceRequestSigner`, `DirectorSignatureAuthMiddleware`)**:
+  - Các node LAN đính kèm `policy.lic` được Root ký qua header `X-Ez-Device-Cert` trên mọi API ký thiết bị (ngoại trừ `/api/v1/account-recovery/*`); middleware xác thực chữ ký Ed25519 khớp `PinnedRootPublicKey`, `CompanyId`, `MachineId`, `DevicePublicKey` và hạn dùng.
+- **LAN Encryption-in-Transit & Rate Limiting (`LanTransportCipher`, `LanTransportEncryptionMiddleware`, `LanRateLimitMiddleware`, `AuditLogRetentionService`)**:
+  - Mã hóa payload JSON trên mạng LAN bằng HKDF-SHA256 + AES-256-GCM (Encrypt-then-MAC trước khi ký Ed25519) xuyên suốt `DirectorLanClient`, `LanTaskClient` và `LanCollaborationClient`.
+  - Giới hạn tốc độ cửa sổ trượt theo IP (`LanRateLimitMiddleware`, HTTP `429 Retry-After: 60`) và dịch vụ nền tự động dọn `AuditLogs` cũ/vượt ngưỡng (`AuditLogRetentionService`).
+- **Tối ưu hiệu năng & SQLite (`PeerCollabSyncService`, `SqliteWalConnectionInterceptor`, `AppDbContext`, `VietnameseOcrService`, `LocalPdfStudioService`)**:
+  - Kéo chat song song có giới hạn (`SemaphoreSlim(4)`, timeout 3s/peer, chu kỳ dự phòng 6s/5s); thêm index `(ConversationId, SentAtUtc)` trên `ChatMessages` (`CurrentAppSchemaVersion = 6`) và SQLite PRAGMA `cache_size = -16000; temp_store = MEMORY`.
+  - Tái sử dụng 1 instance `TesseractEngine` suốt phiên quét PDF nhiều trang, hỗ trợ hủy giữa chừng, ghi file PDF nguyên tử (`SaveAtomicCopyAsync`), nạp lại thumbnail đơn trang khi sửa 1 trang và cache metadata danh sách PDF.
+
+### Studio Upgrades & Global Quick Search (Gói B)
+- **Tìm nhanh toàn hệ thống `Ctrl+K` (`GlobalQuickSearchService`, `QuickSearchWindow`, `WorkspaceWindow`)**:
+  - Tìm không dấu tiếng Việt xuyên suốt các module, Nhân sự, Hợp đồng, Hóa đơn XML, Công việc, Kho tài liệu LAN và Hội thoại Chat.
+- **Pháp chế Studio v2 (`ContractCompareEditorWindow`, `ContractReportExporter`, `ContractTemplateLibraryService`)**:
+  - Lưu & quản lý kho hợp đồng mẫu (`Vault/Legal/Templates`), xuất Word Track Changes (`w:ins`/`w:del`) giữ nguyên định dạng `.docx` gốc, Drag & Drop 2 bên, Hoàn tác (`Ctrl+Z`), lưu nhanh (`Ctrl+S`), nhảy sai khác (`F7`/`Shift+F7`) và cảnh báo khi chưa lưu.
+- **Văn phòng PDF Studio v2 (`PdfEditorWindow`, `PdfEditorViewModel`, `LocalPdfStudioService`, `DocumentPerspectiveService`)**:
+  - Tự tách nền trắng chữ ký/con dấu thành PNG trong suốt, xuất **Searchable PDF 2 lớp** (giữ nguyên ảnh scan + lớp chữ Việt tìm kiếm/copy được), căn chỉnh A4 + quét OCR 1 chạm, căn chỉnh A4 hàng loạt toàn bộ trang, lớp phủ khối chữ tương tác, kéo thả tâm đặt chữ/ảnh trực tiếp và phím tắt `Ctrl+Z`/`Ctrl+S`.
+
+### Architecture, Safety & Build Trimming (Gói C)
+- **Thư viện UI dùng chung (`EzCompany.Core.Ui`)**: Gom logic frameless per-pixel alpha (`EzFluentWindowBase` + `WindowChrome` + `WM_GETMINMAXINFO`) và `SafeAsyncExtensions.SafeFireAndForget` cho App, Legal và Office.
+- **Tách nhỏ module lớn & an toàn `async void`**: Tách `LanAgentHost` thành 4 tệp trong `Endpoints/`, tách `LocalPdfStudioService` thành 3 partial classes, bọc an toàn toàn bộ event handler `async void` ở UI, lọc `SatelliteResourceLanguages=en;vi` và loại bỏ `x86` Tesseract/Leptonica dư thừa khi publish `win-x64`.
+
 ## [0.7.0] - 2026-11-29 — True Per-Pixel Transparency, Enter Login/Chat, Legal 2-Pane Contract Studio & Office PDF Editor + Vietnamese OCR + A4 Straighten
 
 ### Fixed

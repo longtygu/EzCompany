@@ -285,6 +285,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
             b.HasKey("Id");
             b.HasIndex("ConversationId");
             b.HasIndex("SentAtUtc");
+            b.HasIndex("ConversationId", "SentAtUtc");
             b.ToTable("ChatMessages");
         });
 

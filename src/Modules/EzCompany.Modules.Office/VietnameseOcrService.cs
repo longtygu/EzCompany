@@ -18,6 +18,20 @@ public sealed record OcrPageResult(
     double ConfidencePercent,
     string Source);
 
+public sealed record OcrWordBox(
+    string Text,
+    int LeftPx,
+    int TopPx,
+    int RightPx,
+    int BottomPx);
+
+public sealed record OcrWordLayoutResult(
+    IReadOnlyList<OcrWordBox> Words,
+    int ImageWidth,
+    int ImageHeight,
+    string PlainText,
+    double ConfidencePercent);
+
 public sealed record OcrDocumentResult(
     IReadOnlyList<OcrPageResult> Pages,
     string CombinedText,
@@ -112,29 +126,38 @@ public sealed class VietnameseOcrService
 
         var pages = new List<OcrPageResult>(totalPages);
         byte[] pdfBytes = await File.ReadAllBytesAsync(pdfPath, ct).ConfigureAwait(false);
+        string resolvedLang = ResolveAvailableLanguageSpec(languages);
 
-        for (int p = 1; p <= totalPages; p++)
+        await Task.Run(() =>
         {
-            ct.ThrowIfCancellationRequested();
-            progress?.Report((p, totalPages));
-
-            OcrPageResult result = await Task.Run(() =>
+            TesseractEngine? sharedEngine = null;
+            try
             {
-                if (!forceOcr)
+                for (int p = 1; p <= totalPages; p++)
                 {
-                    string layerText = ExtractTextLayerLinesFromPdfPage(pdfPath, p);
-                    if (HasMeaningfulText(layerText))
+                    ct.ThrowIfCancellationRequested();
+                    progress?.Report((p, totalPages));
+
+                    if (!forceOcr)
                     {
-                        return new OcrPageResult(p, layerText, 100.0, "TextLayer");
+                        string layerText = ExtractTextLayerLinesFromPdfPage(pdfPath, p);
+                        if (HasMeaningfulText(layerText))
+                        {
+                            pages.Add(new OcrPageResult(p, layerText, 100.0, "TextLayer"));
+                            continue;
+                        }
                     }
+
+                    sharedEngine ??= CreateEngine(resolvedLang);
+                    byte[] pngBytes = _renderer.RenderPageToPngBytes(pdfBytes, p, dpi: 240);
+                    pages.Add(RecognizeImageBytesWithEngine(pngBytes, p, sharedEngine));
                 }
-
-                byte[] pngBytes = _renderer.RenderPageToPngBytes(pdfBytes, p, dpi: 260);
-                return RecognizeImageBytesCore(pngBytes, p, languages);
-            }, ct).ConfigureAwait(false);
-
-            pages.Add(result);
-        }
+            }
+            finally
+            {
+                sharedEngine?.Dispose();
+            }
+        }, ct).ConfigureAwait(false);
 
         var sb = new StringBuilder();
         for (int i = 0; i < pages.Count; i++)
@@ -284,13 +307,65 @@ public sealed class VietnameseOcrService
         doc.Save(outputPath);
     }
 
+    public TesseractEngine CreateEngine(string languages = "vie+eng")
+    {
+        string lang = ResolveAvailableLanguageSpec(languages);
+        var engine = new TesseractEngine(_tessDataPath, lang, EngineMode.LstmOnly);
+        engine.SetVariable("preserve_interword_spaces", "1");
+        return engine;
+    }
+
+    public OcrWordLayoutResult RecognizeImageWithWordBoxes(
+        byte[] imageBytes,
+        string languages = "vie+eng",
+        TesseractEngine? reusableEngine = null)
+    {
+        TesseractEngine? ownedEngine = null;
+        try
+        {
+            TesseractEngine engine = reusableEngine ?? (ownedEngine = CreateEngine(languages));
+            byte[] preprocessed = PreprocessForOcr(imageBytes);
+            using Pix pix = Pix.LoadFromMemory(preprocessed);
+            using Page page = engine.Process(pix, PageSegMode.Auto);
+
+            string text = (page.GetText() ?? string.Empty).Replace("\r\n", "\n").Trim();
+            double confidence = Math.Round(Math.Clamp(page.GetMeanConfidence() * 100.0, 0.0, 100.0), 1);
+
+            var boxes = new List<OcrWordBox>();
+            using ResultIterator iter = page.GetIterator();
+            iter.Begin();
+            do
+            {
+                string? word = iter.GetText(PageIteratorLevel.Word);
+                if (string.IsNullOrWhiteSpace(word))
+                {
+                    continue;
+                }
+
+                if (iter.TryGetBoundingBox(PageIteratorLevel.Word, out Tesseract.Rect rect))
+                {
+                    boxes.Add(new OcrWordBox(word.Trim(), rect.X1, rect.Y1, rect.X2, rect.Y2));
+                }
+            }
+            while (iter.Next(PageIteratorLevel.Word));
+
+            return new OcrWordLayoutResult(boxes, pix.Width, pix.Height, text, confidence);
+        }
+        finally
+        {
+            ownedEngine?.Dispose();
+        }
+    }
+
     private OcrPageResult RecognizeImageBytesCore(byte[] imageBytes, int pageNumber, string requestedLanguages)
     {
-        string lang = ResolveAvailableLanguageSpec(requestedLanguages);
-        byte[] preprocessed = PreprocessForOcr(imageBytes);
+        using TesseractEngine engine = CreateEngine(requestedLanguages);
+        return RecognizeImageBytesWithEngine(imageBytes, pageNumber, engine);
+    }
 
-        using var engine = new TesseractEngine(_tessDataPath, lang, EngineMode.LstmOnly);
-        engine.SetVariable("preserve_interword_spaces", "1");
+    private static OcrPageResult RecognizeImageBytesWithEngine(byte[] imageBytes, int pageNumber, TesseractEngine engine)
+    {
+        byte[] preprocessed = PreprocessForOcr(imageBytes);
         using Pix pix = Pix.LoadFromMemory(preprocessed);
         using Page page = engine.Process(pix, PageSegMode.Auto);
         string text = (page.GetText() ?? string.Empty).Replace("\r\n", "\n").Trim();

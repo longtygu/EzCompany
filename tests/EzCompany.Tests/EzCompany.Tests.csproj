@@ -13,6 +13,7 @@
     <ProjectReference Include="..\..\src\EzCompany.Core.Data\EzCompany.Core.Data.csproj" />
     <ProjectReference Include="..\..\src\EzCompany.Core.LanAgent\EzCompany.Core.LanAgent.csproj" />
     <ProjectReference Include="..\..\src\EzCompany.Core.Telemetry\EzCompany.Core.Telemetry.csproj" />
+    <ProjectReference Include="..\..\src\EzCompany.Core.Ui\EzCompany.Core.Ui.csproj" />
     <ProjectReference Include="..\..\src\EzCompany.Core.Updater\EzCompany.Core.Updater.csproj" />
     <ProjectReference Include="..\..\src\Modules\EzCompany.Modules.Accounting\EzCompany.Modules.Accounting.csproj" />
     <ProjectReference Include="..\..\src\Modules\EzCompany.Modules.Legal\EzCompany.Modules.Legal.csproj" />

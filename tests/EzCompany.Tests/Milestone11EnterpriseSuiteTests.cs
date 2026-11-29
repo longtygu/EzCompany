@@ -118,7 +118,7 @@ public sealed class Milestone11EnterpriseSuiteTests : IAsyncLifetime
 
         await using AppDbContext v5Db = await dbFactory.CreateDbContextAsync();
         CompanyProfileEntity upgraded = await v5Db.CompanyProfiles.AsNoTracking().FirstAsync();
-        Assert.Equal(5, GenesisBootstrapService.CurrentAppSchemaVersion);
+        Assert.Equal(6, GenesisBootstrapService.CurrentAppSchemaVersion);
         Assert.Equal(GenesisBootstrapService.CurrentAppSchemaVersion, upgraded.AppSchemaVersion);
 
         v5Db.LeaveRequests.Add(new LeaveRequestEntity

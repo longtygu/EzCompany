@@ -24,6 +24,11 @@
         <ui:TitleBar Grid.Row="0" Title="{Binding WindowTitle}">
             <ui:TitleBar.TrailingContent>
                 <StackPanel Orientation="Horizontal" Margin="0,0,8,0">
+                    <ui:Button Appearance="Secondary"
+                               Content="🔍 Tìm nhanh (Ctrl+K)"
+                               Click="QuickSearchButton_Click"
+                               ToolTip="Tìm nhanh toàn hệ thống (Ctrl+K)"
+                               Margin="0,0,6,0" />
                     <ui:Button Appearance="Transparent"
                                Command="{Binding ToggleThemeCommand}"
                                ToolTip="Chuyển giao diện Sáng / Tối"

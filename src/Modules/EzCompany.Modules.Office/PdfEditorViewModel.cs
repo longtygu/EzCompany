@@ -23,6 +23,7 @@ public sealed partial class PdfEditorViewModel : ObservableObject
     private string _workingPdfPath = string.Empty;
     private readonly Stack<string> _undoSnapshots = new();
     private readonly List<string> _tempFilesToClean = [];
+    private CancellationTokenSource? _ocrCts;
 
     public PdfEditorViewModel(
         LocalPdfStudioService pdfService,
@@ -37,6 +38,7 @@ public sealed partial class PdfEditorViewModel : ObservableObject
     }
 
     public event EventHandler? QuadGeometryChanged;
+    public event EventHandler? TextOverlaysChanged;
 
     public ObservableCollection<PdfThumbnailItem> Pages { get; } = [];
     public ObservableCollection<PdfPageTextBlock> TextBlocks { get; } = [];
@@ -48,6 +50,8 @@ public sealed partial class PdfEditorViewModel : ObservableObject
     [ObservableProperty] private bool _hasUnsavedChanges;
     [ObservableProperty] private bool _canUndo;
     [ObservableProperty] private bool _isBusy;
+    [ObservableProperty] private bool _isOcrRunning;
+    [ObservableProperty] private bool _showTextBlockOverlays = true;
     [ObservableProperty] private string _statusMessage = "Đang khởi tạo trình chỉnh sửa PDF...";
 
     [ObservableProperty] private PdfThumbnailItem? _selectedPage;
@@ -74,6 +78,9 @@ public sealed partial class PdfEditorViewModel : ObservableObject
     // Tab 2: Insert Image / Signature
     [ObservableProperty] private string _insertImagePath = string.Empty;
     [ObservableProperty] private double _insertImageWidthPercent = 24.0;
+    [ObservableProperty] private bool _removeStampWhiteBackground = true;
+
+    public event EventHandler<int>? RequestInspectorTabSwitch;
 
     // Tab 3: Perspective & A4 Straighten
     [ObservableProperty] private bool _isPerspectiveMode;
@@ -284,9 +291,9 @@ public sealed partial class PdfEditorViewModel : ObservableObject
     {
         if (!EnsureWorkingFile() || SelectedPage is null) return;
         int cur = SelectedPage.PageNumber;
-        await RunMutationAsync(
+        await RunSinglePageMutationAsync(
+            cur,
             nextOut => _pdfService.RotatePdfAsync(_workingPdfPath, 90, cur.ToString(), nextOut, saveToVault: false),
-            preferredPage: cur,
             successMessage: $"Đã xoay trang {cur} sang phải 90°.");
     }
 
@@ -347,14 +354,14 @@ public sealed partial class PdfEditorViewModel : ObservableObject
 
         int cur = SelectedPage.PageNumber;
         PdfPageTextBlock block = SelectedTextBlock;
-        await RunMutationAsync(
+        await RunSinglePageMutationAsync(
+            cur,
             nextOut => _pdfService.ReplaceTextRegionOnPdfAsync(
                 _workingPdfPath, cur,
                 block.XPercent, block.YPercent, block.WidthPercent, block.HeightPercent,
                 EditBlockText, EditBlockFontSize, EditBlockBold,
                 EditBlockTextColorHex, EditBlockCoverColorHex,
                 nextOut, saveToVault: false),
-            preferredPage: cur,
             successMessage: $"Đã cập nhật khối chữ tại trang {cur}.");
     }
 
@@ -369,13 +376,13 @@ public sealed partial class PdfEditorViewModel : ObservableObject
         }
 
         int cur = SelectedPage.PageNumber;
-        await RunMutationAsync(
+        await RunSinglePageMutationAsync(
+            cur,
             nextOut => _pdfService.InsertTextOnPdfAsync(
                 _workingPdfPath, cur,
                 InsertTextContent, PlacementXPercent, PlacementYPercent,
                 InsertTextFontSize, InsertTextBold, InsertTextColorHex,
                 nextOut, saveToVault: false),
-            preferredPage: cur,
             successMessage: $"Đã chèn chữ tại trang {cur} (X={PlacementXPercent:F0}%, Y={PlacementYPercent:F0}%).");
     }
 
@@ -404,12 +411,24 @@ public sealed partial class PdfEditorViewModel : ObservableObject
         }
 
         int cur = SelectedPage.PageNumber;
-        await RunMutationAsync(
+        string stampSource = InsertImagePath;
+        if (RemoveStampWhiteBackground)
+        {
+            byte[] rawBytes = await File.ReadAllBytesAsync(InsertImagePath);
+            byte[] cleanPng = await Task.Run(() => _perspective.RemoveWhiteBackgroundToTransparentPng(rawBytes));
+            stampSource = Path.Combine(Path.GetTempPath(), $"ezpdf_stamp_{Guid.NewGuid():N}.png");
+            _tempFilesToClean.Add(stampSource);
+            await File.WriteAllBytesAsync(stampSource, cleanPng);
+        }
+
+        await RunSinglePageMutationAsync(
+            cur,
             nextOut => _pdfService.StampImageOnPdfAsync(
-                _workingPdfPath, InsertImagePath, nextOut,
+                _workingPdfPath, stampSource, nextOut,
                 cur, PlacementXPercent, PlacementYPercent, InsertImageWidthPercent, saveToVault: false),
-            preferredPage: cur,
-            successMessage: $"Đã chèn ảnh tại trang {cur} (X={PlacementXPercent:F0}%, Y={PlacementYPercent:F0}%).");
+            successMessage: RemoveStampWhiteBackground
+                ? $"Đã tách nền trắng & chèn ảnh/con dấu tại trang {cur} (X={PlacementXPercent:F0}%, Y={PlacementYPercent:F0}%)."
+                : $"Đã chèn ảnh tại trang {cur} (X={PlacementXPercent:F0}%, Y={PlacementYPercent:F0}%).");
     }
 
     [RelayCommand]
@@ -500,7 +519,8 @@ public sealed partial class PdfEditorViewModel : ObservableObject
             new NormalizedPoint(QuadBottomRightX, QuadBottomRightY),
             new NormalizedPoint(QuadBottomLeftX, QuadBottomLeftY));
 
-        await RunMutationAsync(
+        await RunSinglePageMutationAsync(
+            cur,
             async nextOut =>
             {
                 byte[] straightenedPng = await Task.Run(() =>
@@ -517,8 +537,61 @@ public sealed partial class PdfEditorViewModel : ObservableObject
 
                 await _pdfService.ReplacePageWithImageAsync(_workingPdfPath, cur, straightenedPng, nextOut, StraightenToLandscape, saveToVault: false);
             },
-            preferredPage: cur,
             successMessage: $"Đã căn chỉnh trang {cur} thành khổ giấy A4 chuẩn (210×297mm).");
+
+        ResetQuadCorners();
+        IsPerspectiveMode = false;
+    }
+
+    [RelayCommand]
+    private async Task StraightenAndOcrCurrentPageAsync()
+    {
+        if (!EnsureWorkingFile() || SelectedPage is null) return;
+        if (!IsPerspectiveMode)
+        {
+            await AutoDetectA4CornersAsync();
+        }
+
+        await ApplyStraightenToA4Async();
+        ForceOcrScan = true;
+        RequestInspectorTabSwitch?.Invoke(this, 4);
+        await RunOcrCurrentPageAsync();
+    }
+
+    [RelayCommand]
+    private async Task StraightenAllPagesToA4Async()
+    {
+        if (!EnsureWorkingFile() || Pages.Count == 0) return;
+
+        int total = Pages.Count;
+        await RunMutationAsync(
+            async nextOut =>
+            {
+                string currentPdf = _workingPdfPath;
+                for (int p = 1; p <= total; p++)
+                {
+                    StatusMessage = $"Đang tự nhận diện & căn chỉnh A4 trang {p}/{total}...";
+                    byte[] warpedPng = await Task.Run(() =>
+                    {
+                        byte[] rawPng = _renderer.RenderPageToPngBytes(currentPdf, p, dpi: 200);
+                        DocumentQuad q = _perspective.AutoDetectDocumentQuad(rawPng);
+                        double deskew = _perspective.DetectSkewAngleDegrees(rawPng);
+                        return _perspective.WarpQuadToStandardA4(
+                            rawPng,
+                            q,
+                            landscape: StraightenToLandscape,
+                            fineRotateDegrees: deskew,
+                            enhanceScan: EnhanceWhitePaper,
+                            dpi: 180);
+                    });
+
+                    string stepOut = p == total ? nextOut : CreateTempPdfPath($"batch_a4_{p}");
+                    await _pdfService.ReplacePageWithImageAsync(currentPdf, p, warpedPng, stepOut, StraightenToLandscape, saveToVault: false);
+                    currentPdf = stepOut;
+                }
+            },
+            preferredPage: SelectedPage?.PageNumber ?? 1,
+            successMessage: $"Đã căn chỉnh hàng loạt toàn bộ {total} trang thành khổ A4 chuẩn.");
 
         ResetQuadCorners();
         IsPerspectiveMode = false;
@@ -552,14 +625,22 @@ public sealed partial class PdfEditorViewModel : ObservableObject
     {
         if (!EnsureWorkingFile() || SelectedPage is null) return;
         int cur = SelectedPage.PageNumber;
+        _ocrCts?.Cancel();
+        _ocrCts = new CancellationTokenSource();
         IsBusy = true;
+        IsOcrRunning = true;
         OcrSummaryBadge = $"Đang quét OCR Tiếng Việt trang {cur}...";
         try
         {
-            OcrPageResult res = await _ocrService.ExtractPdfPageAsync(_workingPdfPath, cur, forceOcr: ForceOcrScan);
+            OcrPageResult res = await _ocrService.ExtractPdfPageAsync(_workingPdfPath, cur, forceOcr: ForceOcrScan, ct: _ocrCts.Token);
             OcrResultText = res.Text;
             OcrSummaryBadge = $"Trang {cur} • Nguồn: {res.Source} • Độ tin cậy: {res.ConfidencePercent:F1}% ({res.Text.Length} ký tự)";
             StatusMessage = $"Quét OCR trang {cur} thành công.";
+        }
+        catch (OperationCanceledException)
+        {
+            OcrSummaryBadge = "Đã hủy quét OCR.";
+            StatusMessage = "Đã hủy thao tác quét OCR.";
         }
         catch (Exception ex)
         {
@@ -568,6 +649,7 @@ public sealed partial class PdfEditorViewModel : ObservableObject
         }
         finally
         {
+            IsOcrRunning = false;
             IsBusy = false;
         }
     }
@@ -576,7 +658,10 @@ public sealed partial class PdfEditorViewModel : ObservableObject
     private async Task RunOcrWholeDocumentAsync()
     {
         if (!EnsureWorkingFile()) return;
+        _ocrCts?.Cancel();
+        _ocrCts = new CancellationTokenSource();
         IsBusy = true;
+        IsOcrRunning = true;
         OcrSummaryBadge = $"Đang quét OCR toàn bộ {Pages.Count} trang...";
         try
         {
@@ -585,10 +670,15 @@ public sealed partial class PdfEditorViewModel : ObservableObject
                 OcrSummaryBadge = $"Đang quét trang {p.Current}/{p.Total}...";
             });
 
-            OcrDocumentResult res = await _ocrService.ExtractPdfDocumentAsync(_workingPdfPath, forceOcr: ForceOcrScan, progress: progress);
+            OcrDocumentResult res = await _ocrService.ExtractPdfDocumentAsync(_workingPdfPath, forceOcr: ForceOcrScan, progress: progress, ct: _ocrCts.Token);
             OcrResultText = res.CombinedText;
             OcrSummaryBadge = $"Hoàn tất {res.Pages.Count} trang (OCR ảnh: {res.OcrPageCount}, Text-layer: {res.TextLayerPageCount}) • Tin cậy TB: {res.AverageConfidencePercent:F1}%";
             StatusMessage = $"Đã quét OCR toàn bộ {res.Pages.Count} trang PDF thành văn bản Tiếng Việt.";
+        }
+        catch (OperationCanceledException)
+        {
+            OcrSummaryBadge = "Đã hủy quét OCR.";
+            StatusMessage = "Đã hủy quét OCR.";
         }
         catch (Exception ex)
         {
@@ -597,6 +687,67 @@ public sealed partial class PdfEditorViewModel : ObservableObject
         }
         finally
         {
+            IsOcrRunning = false;
+            IsBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private void CancelOcr()
+    {
+        _ocrCts?.Cancel();
+        StatusMessage = "Đang hủy tiến trình OCR / Searchable PDF...";
+    }
+
+    [RelayCommand]
+    private async Task ExportSearchablePdfAsync()
+    {
+        if (!EnsureWorkingFile()) return;
+        var dlg = new SaveFileDialog
+        {
+            Title = "Xuất Searchable PDF (Giữ ảnh gốc + Nhúng lớp chữ Tiếng Việt)",
+            Filter = "PDF Files (*.pdf)|*.pdf",
+            FileName = $"{Path.GetFileNameWithoutExtension(OriginalFilePath)}_Searchable.pdf"
+        };
+        if (dlg.ShowDialog() != true) return;
+
+        _ocrCts?.Cancel();
+        _ocrCts = new CancellationTokenSource();
+        IsBusy = true;
+        IsOcrRunning = true;
+        OcrSummaryBadge = $"Đang tạo Searchable PDF ({Pages.Count} trang)...";
+        try
+        {
+            var progress = new Progress<(int Current, int Total)>(p =>
+            {
+                OcrSummaryBadge = $"Đang nhúng chữ Tiếng Việt trang {p.Current}/{p.Total}...";
+            });
+
+            PdfOperationResult res = await _pdfService.ExportSearchablePdfAsync(
+                _workingPdfPath,
+                dlg.FileName,
+                _ocrService,
+                _renderer,
+                saveToVault: SaveToVault,
+                progress: progress,
+                ct: _ocrCts.Token);
+
+            OcrSummaryBadge = $"Đã xuất Searchable PDF ({res.PageCount} trang) — Tìm kiếm Ctrl+F được ngay!";
+            StatusMessage = $"Đã tạo Searchable PDF giữ nguyên ảnh scan + lớp chữ Tiếng Việt: {res.OutputPath}";
+        }
+        catch (OperationCanceledException)
+        {
+            OcrSummaryBadge = "Đã hủy tạo Searchable PDF.";
+            StatusMessage = "Đã hủy tạo Searchable PDF.";
+        }
+        catch (Exception ex)
+        {
+            OcrSummaryBadge = $"Lỗi tạo Searchable PDF: {ex.Message}";
+            StatusMessage = $"Lỗi xuất Searchable PDF: {ex.Message}";
+        }
+        finally
+        {
+            IsOcrRunning = false;
             IsBusy = false;
         }
     }
@@ -714,14 +865,9 @@ public sealed partial class PdfEditorViewModel : ObservableObject
         IsBusy = true;
         try
         {
-            File.Copy(_workingPdfPath, OriginalFilePath, overwrite: true);
-            if (SaveToVault)
-            {
-                await _pdfService.MergePdfsAsync([OriginalFilePath], OriginalFilePath, saveToVault: true);
-            }
-
+            await _pdfService.SaveAtomicCopyAsync(_workingPdfPath, OriginalFilePath, saveToVault: SaveToVault);
             HasUnsavedChanges = false;
-            StatusMessage = $"Đã lưu đè thành công: {OriginalFilePath}";
+            StatusMessage = $"Đã lưu đè an toàn thành công: {OriginalFilePath}";
         }
         catch (Exception ex)
         {
@@ -748,7 +894,7 @@ public sealed partial class PdfEditorViewModel : ObservableObject
         IsBusy = true;
         try
         {
-            PdfOperationResult res = await _pdfService.MergePdfsAsync([_workingPdfPath], dlg.FileName, SaveToVault);
+            PdfOperationResult res = await _pdfService.SaveAtomicCopyAsync(_workingPdfPath, dlg.FileName, SaveToVault);
             OriginalFilePath = dlg.FileName;
             HasUnsavedChanges = false;
             StatusMessage = $"Đã lưu PDF mới ({res.PageCount} trang): {res.OutputPath}";
@@ -765,6 +911,10 @@ public sealed partial class PdfEditorViewModel : ObservableObject
 
     public void CleanupTempFiles()
     {
+        _ocrCts?.Cancel();
+        _ocrCts?.Dispose();
+        _ocrCts = null;
+
         foreach (string path in _tempFilesToClean)
         {
             try
@@ -773,12 +923,57 @@ public sealed partial class PdfEditorViewModel : ObservableObject
             }
             catch
             {
-                // Ignore temp file cleanup errors
             }
         }
 
         _tempFilesToClean.Clear();
         _undoSnapshots.Clear();
+    }
+
+    private async Task RunSinglePageMutationAsync(int pageNumberOneBased, Func<string, Task> operation, string successMessage)
+    {
+        IsBusy = true;
+        try
+        {
+            string snapshot = CreateTempPdfPath("undo");
+            File.Copy(_workingPdfPath, snapshot, overwrite: true);
+
+            string nextOut = CreateTempPdfPath("next");
+            await operation(nextOut);
+
+            _undoSnapshots.Push(snapshot);
+            CanUndo = true;
+            File.Copy(nextOut, _workingPdfPath, overwrite: true);
+            HasUnsavedChanges = true;
+
+            await RefreshSinglePageThumbnailAndDetailAsync(pageNumberOneBased);
+            StatusMessage = successMessage;
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"Thao tác không thành công: {ex.Message}";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task RefreshSinglePageThumbnailAndDetailAsync(int pageNumberOneBased)
+    {
+        int idx = pageNumberOneBased - 1;
+        if (idx < 0 || idx >= Pages.Count)
+        {
+            await ReloadPagesAndSelectAsync(pageNumberOneBased);
+            return;
+        }
+
+        byte[] thumbPng = await _renderer.RenderPageToPngBytesAsync(_workingPdfPath, pageNumberOneBased, dpi: 48);
+        BitmapImage thumbBmp = PdfPageRendererService.DecodeToBitmapImage(thumbPng);
+        var updatedItem = new PdfThumbnailItem(pageNumberOneBased, thumbBmp, $"Trang {pageNumberOneBased}");
+        Pages[idx] = updatedItem;
+        SelectedPage = updatedItem;
+        await LoadCurrentPageDetailAsync(pageNumberOneBased);
     }
 
     private async Task RunMutationAsync(Func<string, Task> operation, int preferredPage, string successMessage)
@@ -844,6 +1039,7 @@ public sealed partial class PdfEditorViewModel : ObservableObject
         {
             CurrentPageImage = null;
             TextBlocks.Clear();
+            TextOverlaysChanged?.Invoke(this, EventArgs.Empty);
         }
     }
 
@@ -862,6 +1058,7 @@ public sealed partial class PdfEditorViewModel : ObservableObject
                 TextBlocks.Add(b);
             }
 
+            TextOverlaysChanged?.Invoke(this, EventArgs.Empty);
             QuadGeometryChanged?.Invoke(this, EventArgs.Empty);
         }
         catch (Exception ex)

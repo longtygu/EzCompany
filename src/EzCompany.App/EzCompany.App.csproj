@@ -6,6 +6,7 @@
     <UseWPF>true</UseWPF>
     <EnableDefaultApplicationDefinition>false</EnableDefaultApplicationDefinition>
     <ApplicationIcon>Assets\EzCompany.ico</ApplicationIcon>
+    <SatelliteResourceLanguages>en;vi</SatelliteResourceLanguages>
   </PropertyGroup>
 
   <ItemGroup>
@@ -18,6 +19,7 @@
     <ProjectReference Include="..\EzCompany.Core.Data\EzCompany.Core.Data.csproj" />
     <ProjectReference Include="..\EzCompany.Core.LanAgent\EzCompany.Core.LanAgent.csproj" />
     <ProjectReference Include="..\EzCompany.Core.Telemetry\EzCompany.Core.Telemetry.csproj" />
+    <ProjectReference Include="..\EzCompany.Core.Ui\EzCompany.Core.Ui.csproj" />
     <ProjectReference Include="..\EzCompany.Core.Updater\EzCompany.Core.Updater.csproj" />
     <ProjectReference Include="..\Modules\EzCompany.Modules.Accounting\EzCompany.Modules.Accounting.csproj" />
     <ProjectReference Include="..\Modules\EzCompany.Modules.Legal\EzCompany.Modules.Legal.csproj" />
@@ -42,4 +44,13 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
   </ItemGroup>
+
+  <Target Name="RemoveUnusedX86NativeAssets"
+          AfterTargets="ComputeFilesToPublish"
+          Condition="'$(RuntimeIdentifier)' == 'win-x64'">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
+                             Condition="$([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').ToLowerInvariant().StartsWith('x86\')) or $([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').ToLowerInvariant().StartsWith('x86/')) or $([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').ToLowerInvariant().Contains('win-x86'))" />
+    </ItemGroup>
+  </Target>
 </Project>

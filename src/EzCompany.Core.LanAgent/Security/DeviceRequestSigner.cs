@@ -12,6 +12,7 @@ public sealed class DeviceRequestSigner
 {
     public const string MachineIdHeader = "X-Ez-Device-MachineId";
     public const string DevicePubKeyHeader = "X-Ez-Device-PubKey";
+    public const string DeviceCertHeader = "X-Ez-Device-Cert";
     public const string CompanyIdHeader = "X-Ez-Company-Id";
     public const string TimestampHeader = "X-Ez-Timestamp";
     public const string NonceHeader = "X-Ez-Nonce";
@@ -44,7 +45,8 @@ public sealed class DeviceRequestSigner
         byte[] devicePublicKey32,
         Guid companyId,
         string machineId,
-        DateTimeOffset? overrideUtc = null)
+        DateTimeOffset? overrideUtc = null,
+        string? signedPolicyLicenseJson = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         if (request.RequestUri is null)
@@ -75,6 +77,7 @@ public sealed class DeviceRequestSigner
 
         request.Headers.Remove(MachineIdHeader);
         request.Headers.Remove(DevicePubKeyHeader);
+        request.Headers.Remove(DeviceCertHeader);
         request.Headers.Remove(CompanyIdHeader);
         request.Headers.Remove(TimestampHeader);
         request.Headers.Remove(NonceHeader);
@@ -82,6 +85,12 @@ public sealed class DeviceRequestSigner
 
         request.Headers.TryAddWithoutValidation(MachineIdHeader, machineId);
         request.Headers.TryAddWithoutValidation(DevicePubKeyHeader, devicePubB64);
+        if (!string.IsNullOrWhiteSpace(signedPolicyLicenseJson))
+        {
+            string certB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(signedPolicyLicenseJson));
+            request.Headers.TryAddWithoutValidation(DeviceCertHeader, certB64);
+        }
+
         request.Headers.TryAddWithoutValidation(CompanyIdHeader, companyIdStr);
         request.Headers.TryAddWithoutValidation(TimestampHeader, ts);
         request.Headers.TryAddWithoutValidation(NonceHeader, nonce);

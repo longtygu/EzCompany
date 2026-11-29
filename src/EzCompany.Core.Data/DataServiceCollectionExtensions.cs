@@ -36,6 +36,8 @@ public static class DataServiceCollectionExtensions
         services.AddSingleton<AccountingLedgerService>();
         services.AddSingleton<ContractRegistryService>();
         services.AddSingleton<SharedDocumentService>();
+        services.AddSingleton<AuditLogRetentionService>();
+        services.AddHostedService(sp => sp.GetRequiredService<AuditLogRetentionService>());
         return services;
     }
 }

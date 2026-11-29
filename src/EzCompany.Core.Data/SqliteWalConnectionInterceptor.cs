@@ -13,6 +13,8 @@ public sealed class SqliteWalConnectionInterceptor : DbConnectionInterceptor
         PRAGMA foreign_keys=ON;
         PRAGMA busy_timeout=5000;
         PRAGMA synchronous=NORMAL;
+        PRAGMA cache_size=-16000;
+        PRAGMA temp_store=MEMORY;
         """;
 
     public override void ConnectionOpened(DbConnection connection, ConnectionEndEventData eventData)

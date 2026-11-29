@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Windows;
+using System.Windows.Input;
 using System.Windows.Threading;
 using EzCompany.App.Controls;
 using EzCompany.App.Services;
@@ -8,6 +9,7 @@ using EzCompany.Core.Data;
 using EzCompany.Core.Data.Entities;
 using EzCompany.Core.LanAgent.Collaboration;
 using EzCompany.Core.Telemetry;
+using EzCompany.Core.Ui;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace EzCompany.App.Views;
@@ -28,6 +30,7 @@ public partial class WorkspaceWindow : EzFluentWindow
     private bool _isExplicitExit;
     private bool _isLoggingOut;
     private bool _shownTrayBalloon;
+    private bool _isQuickSearchOpen;
 
     public WorkspaceWindow(
         WorkspaceWindowViewModel viewModel,
@@ -53,9 +56,11 @@ public partial class WorkspaceWindow : EzFluentWindow
         DataContext = viewModel;
         InitializeComponent();
         appearance.ApplyToWindow(this);
+        PreviewKeyDown += WorkspaceWindow_PreviewKeyDown;
 
         _reminderTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(60) };
-        _reminderTimer.Tick += async (_, _) => await _reminderService.CheckAndNotifyAsync();
+        _reminderTimer.Tick += (_, _) =>
+            _reminderService.CheckAndNotifyAsync().SafeFireAndForget(context: "WorkspaceWindow.ReminderTick");
 
         void RestoreWindow()
         {
@@ -111,7 +116,8 @@ public partial class WorkspaceWindow : EzFluentWindow
 
         viewModel.LogoRefreshRequested += (_, _) =>
         {
-            Dispatcher.InvokeAsync(async () => await viewModel.RefreshCompanyLogoAsync());
+            Dispatcher.InvokeAsync(() =>
+                viewModel.RefreshCompanyLogoAsync().SafeFireAndForget(context: "WorkspaceWindow.LogoRefresh"));
         };
 
         viewModel.LogoutRequested += (_, _) =>
@@ -133,22 +139,19 @@ public partial class WorkspaceWindow : EzFluentWindow
 
         _popupOpenHandler = (_, convId) =>
         {
-            Dispatcher.InvokeAsync(async () =>
+            Dispatcher.InvokeAsync(() =>
             {
                 RestoreWindow();
-                await viewModel.OpenChatConversationAsync(convId);
+                viewModel.OpenChatConversationAsync(convId)
+                    .SafeFireAndForget(context: "WorkspaceWindow.PopupOpenChat");
             });
         };
         _chatPopupService.OpenChatConversationRequested += _popupOpenHandler;
 
-        Loaded += async (_, _) =>
+        Loaded += (_, _) =>
         {
-            appearance.ApplyToWindow(this);
-            _windowAccessor.RegisterWindow(this);
-            _trayService.Attach(this);
-            _reminderTimer.Start();
-            await _reminderService.CheckAndNotifyAsync();
-            await viewModel.InitializeWorkspaceAsync();
+            InitializeWorkspaceLoadedAsync(viewModel, appearance)
+                .SafeFireAndForget(context: "WorkspaceWindow.Loaded");
         };
 
         Closing += OnWorkspaceClosing;
@@ -170,6 +173,64 @@ public partial class WorkspaceWindow : EzFluentWindow
             _chatPopupService.CloseAllPopups();
             _windowAccessor.UnregisterWindow(this);
         };
+    }
+
+    private async Task InitializeWorkspaceLoadedAsync(
+        WorkspaceWindowViewModel viewModel,
+        AppearanceSettingsService appearance)
+    {
+        appearance.ApplyToWindow(this);
+        _windowAccessor.RegisterWindow(this);
+        _trayService.Attach(this);
+        _reminderTimer.Start();
+        await _reminderService.CheckAndNotifyAsync();
+        await viewModel.InitializeWorkspaceAsync();
+    }
+
+    private void WorkspaceWindow_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.K && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
+        {
+            e.Handled = true;
+            OpenQuickSearchDialog();
+        }
+    }
+
+    private void QuickSearchButton_Click(object sender, RoutedEventArgs e)
+    {
+        OpenQuickSearchDialog();
+    }
+
+    private void OpenQuickSearchDialog()
+    {
+        if (_isQuickSearchOpen)
+        {
+            return;
+        }
+
+        _isQuickSearchOpen = true;
+        try
+        {
+            QuickSearchWindow win = _services.GetRequiredService<QuickSearchWindow>();
+            win.Owner = this;
+            if (win.ShowDialog() == true && win.SelectedResult is { } item &&
+                DataContext is WorkspaceWindowViewModel viewModel)
+            {
+                if (item.ChatConversationId is Guid convId)
+                {
+                    viewModel.OpenChatConversationAsync(convId)
+                        .SafeFireAndForget(context: "WorkspaceWindow.QuickSearchChat");
+                }
+                else
+                {
+                    viewModel.OpenNavigationItem(item.NavigationKey);
+                }
+            }
+        }
+        finally
+        {
+            _isQuickSearchOpen = false;
+        }
     }
 
     private void OnWorkspaceClosing(object? sender, CancelEventArgs e)

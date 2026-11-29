@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using EzCompany.App.Controls;
 using EzCompany.App.Services;
 using EzCompany.App.ViewModels;
+using EzCompany.Core.Ui;
 
 namespace EzCompany.App.Views;
 
@@ -22,7 +23,7 @@ public partial class AttendanceDetailWindow : EzFluentWindow
         Loaded += (_, _) => appearance.ApplyToWindow(this);
     }
 
-    private async void MatrixGrid_SelectedCellsChanged(object sender, SelectedCellsChangedEventArgs e)
+    private void MatrixGrid_SelectedCellsChanged(object sender, SelectedCellsChangedEventArgs e)
     {
         if (e.AddedCells.Count == 0)
         {
@@ -46,6 +47,7 @@ public partial class AttendanceDetailWindow : EzFluentWindow
             return;
         }
 
-        await _viewModel.SelectMatrixCellAsync(employeeCode, day);
+        _viewModel.SelectMatrixCellAsync(employeeCode, day)
+            .SafeFireAndForget(context: "AttendanceDetailWindow.SelectMatrixCell");
     }
 }

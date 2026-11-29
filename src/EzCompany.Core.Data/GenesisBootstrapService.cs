@@ -19,7 +19,7 @@ public sealed record AuthenticationResult(
 /// </summary>
 public sealed class GenesisBootstrapService
 {
-    public const int CurrentAppSchemaVersion = 5;
+    public const int CurrentAppSchemaVersion = 6;
 
     private readonly IDbContextFactory<AppDbContext> _appDbFactory;
     private readonly ILocalStoragePaths _paths;

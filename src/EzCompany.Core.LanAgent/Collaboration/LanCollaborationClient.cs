@@ -25,6 +25,7 @@ public sealed class LanCollaborationClient
     private readonly LocalKeyStore _keyStore;
     private readonly ILanDiscoveryService _discovery;
     private readonly DeviceRequestSigner _deviceSigner;
+    private readonly LanTransportCipher _cipher;
     private readonly DirectorLanClient _directorClient;
     private readonly CompanyBrandingService _branding;
     private readonly ChatService _chat;
@@ -42,6 +43,7 @@ public sealed class LanCollaborationClient
         LocalKeyStore keyStore,
         ILanDiscoveryService discovery,
         DeviceRequestSigner deviceSigner,
+        LanTransportCipher cipher,
         DirectorLanClient directorClient,
         CompanyBrandingService branding,
         ChatService chat,
@@ -58,6 +60,7 @@ public sealed class LanCollaborationClient
         _keyStore = keyStore;
         _discovery = discovery;
         _deviceSigner = deviceSigner;
+        _cipher = cipher;
         _directorClient = directorClient;
         _branding = branding;
         _chat = chat;
@@ -346,9 +349,14 @@ public sealed class LanCollaborationClient
         {
             try
             {
-                using JsonDocument doc = await JsonDocument.ParseAsync(
-                    await syncResp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false),
-                    cancellationToken: ct).ConfigureAwait(false);
+                byte[] plainBytes = await _cipher.ReadDecryptedResponseBytesAsync(
+                    syncResp,
+                    "POST",
+                    "/api/v1/timeline/sync",
+                    companyId,
+                    _keyStore,
+                    ct).ConfigureAwait(false);
+                using JsonDocument doc = JsonDocument.Parse(plainBytes);
                 if (doc.RootElement.TryGetProperty("changed", out JsonElement chProp) && chProp.TryGetInt32(out int c))
                 {
                     pushedChanges = c;
@@ -747,17 +755,19 @@ public sealed class LanCollaborationClient
             ?? throw new InvalidOperationException("Chưa có khóa riêng thiết bị.");
         byte[] devicePub = _keyStore.LoadDevicePublicKey()
             ?? throw new InvalidOperationException("Chưa có khóa công khai thiết bị.");
+        string? certJson = _keyStore.LoadPolicyLicenseJson();
 
         try
         {
             string baseUrl = NormalizeBaseUrl(endpoint);
-            byte[] bodyBytes = JsonSerializer.SerializeToUtf8Bytes(payload);
+            byte[]? bodyBytes = JsonSerializer.SerializeToUtf8Bytes(payload);
             using var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}{pathAndQuery}")
             {
                 Content = new ByteArrayContent(bodyBytes)
             };
             req.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
-            _deviceSigner.SignHttpRequest(req, bodyBytes, devicePriv, devicePub, companyId, _paths.MachineId);
+            _cipher.TryEncryptOutgoingRequest(req, ref bodyBytes, companyId, _keyStore);
+            _deviceSigner.SignHttpRequest(req, bodyBytes, devicePriv, devicePub, companyId, _paths.MachineId, signedPolicyLicenseJson: certJson);
 
             using HttpClient client = _httpFactory.CreateClient("EzLan");
             return await client.SendAsync(req, ct).ConfigureAwait(false);
@@ -778,12 +788,15 @@ public sealed class LanCollaborationClient
             ?? throw new InvalidOperationException("Chưa có khóa riêng thiết bị.");
         byte[] devicePub = _keyStore.LoadDevicePublicKey()
             ?? throw new InvalidOperationException("Chưa có khóa công khai thiết bị.");
+        string? certJson = _keyStore.LoadPolicyLicenseJson();
 
         try
         {
             string baseUrl = NormalizeBaseUrl(endpoint);
             using var req = new HttpRequestMessage(HttpMethod.Get, $"{baseUrl}{pathAndQuery}");
-            _deviceSigner.SignHttpRequest(req, null, devicePriv, devicePub, companyId, _paths.MachineId);
+            byte[]? emptyBody = null;
+            _cipher.TryEncryptOutgoingRequest(req, ref emptyBody, companyId, _keyStore);
+            _deviceSigner.SignHttpRequest(req, null, devicePriv, devicePub, companyId, _paths.MachineId, signedPolicyLicenseJson: certJson);
 
             using HttpClient client = _httpFactory.CreateClient("EzLan");
             using HttpResponseMessage resp = await client.SendAsync(req, ct).ConfigureAwait(false);
@@ -792,7 +805,8 @@ public sealed class LanCollaborationClient
                 return default;
             }
 
-            return await resp.Content.ReadFromJsonAsync<T>(cancellationToken: ct).ConfigureAwait(false);
+            return await _cipher.ReadDecryptedJsonAsync<T>(resp, "GET", pathAndQuery, companyId, _keyStore, ct)
+                .ConfigureAwait(false);
         }
         finally
         {
@@ -810,12 +824,15 @@ public sealed class LanCollaborationClient
             ?? throw new InvalidOperationException("Chưa có khóa riêng thiết bị.");
         byte[] devicePub = _keyStore.LoadDevicePublicKey()
             ?? throw new InvalidOperationException("Chưa có khóa công khai thiết bị.");
+        string? certJson = _keyStore.LoadPolicyLicenseJson();
 
         try
         {
             string baseUrl = NormalizeBaseUrl(endpoint);
             using var req = new HttpRequestMessage(HttpMethod.Get, $"{baseUrl}{pathAndQuery}");
-            _deviceSigner.SignHttpRequest(req, null, devicePriv, devicePub, companyId, _paths.MachineId);
+            byte[]? emptyBody = null;
+            _cipher.TryEncryptOutgoingRequest(req, ref emptyBody, companyId, _keyStore);
+            _deviceSigner.SignHttpRequest(req, null, devicePriv, devicePub, companyId, _paths.MachineId, signedPolicyLicenseJson: certJson);
 
             using HttpClient client = _httpFactory.CreateClient("EzLan");
             using HttpResponseMessage resp = await client.SendAsync(req, ct).ConfigureAwait(false);
@@ -824,7 +841,8 @@ public sealed class LanCollaborationClient
                 return null;
             }
 
-            return await resp.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+            return await _cipher.ReadDecryptedResponseBytesAsync(resp, "GET", pathAndQuery, companyId, _keyStore, ct)
+                .ConfigureAwait(false);
         }
         finally
         {

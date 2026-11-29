@@ -1,10 +1,11 @@
-using System.Runtime.InteropServices;
+using System.ComponentModel;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
-using System.Windows.Interop;
+using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Shell;
+using EzCompany.Core.Ui;
 
 namespace EzCompany.Modules.Legal;
 
@@ -63,7 +64,11 @@ public static class DiffSegmentsHelper
             string placeholder = GetEmptyPlaceholder(tb);
             if (!string.IsNullOrEmpty(placeholder))
             {
-                tb.Inlines.Add(new Run(placeholder) { FontStyle = FontStyles.Italic, Foreground = new SolidColorBrush(Color.FromArgb(145, 160, 160, 160)) });
+                tb.Inlines.Add(new Run(placeholder)
+                {
+                    FontStyle = FontStyles.Italic,
+                    Foreground = new SolidColorBrush(Color.FromArgb(145, 160, 160, 160))
+                });
             }
 
             return;
@@ -94,87 +99,97 @@ public static class DiffSegmentsHelper
     }
 }
 
-public partial class ContractCompareEditorWindow : Window
+public partial class ContractCompareEditorWindow : EzFluentWindowBase
 {
-    private const int WmGetMinMaxInfo = 0x0024;
-    private const uint MonitorDefaultToNearest = 0x00000002;
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct POINT { public int X; public int Y; }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct MINMAXINFO
-    {
-        public POINT ptReserved;
-        public POINT ptMaxSize;
-        public POINT ptMaxPosition;
-        public POINT ptMinTrackSize;
-        public POINT ptMaxTrackSize;
-    }
-
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
-    private struct MONITORINFO
-    {
-        public int cbSize;
-        public RECT rcMonitor;
-        public RECT rcWork;
-        public uint dwFlags;
-    }
-
-    [DllImport("user32.dll")]
-    private static extern nint MonitorFromWindow(nint hwnd, uint dwFlags);
-
-    [DllImport("user32.dll", CharSet = CharSet.Auto)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetMonitorInfo(nint hMonitor, ref MONITORINFO lpmi);
-
     private readonly ContractCompareEditorViewModel _viewModel;
-    private HwndSource? _hwndSource;
     private bool _isSyncingScroll;
 
     public ContractCompareEditorWindow(ContractCompareEditorViewModel viewModel)
     {
         _viewModel = viewModel;
         DataContext = viewModel;
-
-        UseLayoutRounding = true;
-        SnapsToDevicePixels = true;
-        SetResourceReference(ForegroundProperty, "TextFillColorPrimaryBrush");
-        WindowChrome.SetWindowChrome(this, new WindowChrome
-        {
-            CaptionHeight = 36,
-            CornerRadius = new CornerRadius(10),
-            GlassFrameThickness = new Thickness(0),
-            ResizeBorderThickness = new Thickness(6),
-            UseAeroCaptionButtons = false
-        });
-
         InitializeComponent();
+        PreviewKeyDown += ContractCompareEditorWindow_PreviewKeyDown;
     }
 
     public Task InitializeAsync(string? leftPath, string? rightPath) =>
         _viewModel.InitializeWithFilesAsync(leftPath, rightPath);
 
-    protected override void OnSourceInitialized(EventArgs e)
+    protected override void OnClosing(CancelEventArgs e)
     {
-        base.OnSourceInitialized(e);
-        nint hwnd = new WindowInteropHelper(this).Handle;
-        _hwndSource = HwndSource.FromHwnd(hwnd);
-        _hwndSource?.AddHook(WndProcHook);
-    }
-
-    protected override void OnClosed(EventArgs e)
-    {
-        if (_hwndSource is not null)
+        if (_viewModel.HasUnsavedChanges)
         {
-            _hwndSource.RemoveHook(WndProcHook);
-            _hwndSource = null;
+            MessageBoxResult res = MessageBox.Show(
+                this,
+                "Bạn có thay đổi hợp đồng chưa lưu. Bạn có chắc chắn muốn đóng cửa sổ không?",
+                "Xác nhận đóng cửa sổ So sánh Hợp đồng",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning);
+
+            if (res != MessageBoxResult.Yes)
+            {
+                e.Cancel = true;
+                return;
+            }
         }
 
-        base.OnClosed(e);
+        base.OnClosing(e);
+    }
+
+    private void ContractCompareEditorWindow_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.F7)
+        {
+            e.Handled = true;
+            if ((Keyboard.Modifiers & ModifierKeys.Shift) != 0)
+            {
+                if (_viewModel.PreviousChangeCommand.CanExecute(null)) _viewModel.PreviousChangeCommand.Execute(null);
+            }
+            else
+            {
+                if (_viewModel.NextChangeCommand.CanExecute(null)) _viewModel.NextChangeCommand.Execute(null);
+            }
+
+            return;
+        }
+
+        if ((Keyboard.Modifiers & ModifierKeys.Control) != 0)
+        {
+            if (e.Key == Key.Z && !(Keyboard.FocusedElement is TextBox))
+            {
+                e.Handled = true;
+                if (_viewModel.UndoCompareEditCommand.CanExecute(null)) _viewModel.UndoCompareEditCommand.Execute(null);
+            }
+            else if (e.Key == Key.S)
+            {
+                e.Handled = true;
+                if (_viewModel.SaveRightFileCommand.CanExecute(null)) _viewModel.SaveRightFileCommand.Execute(null);
+            }
+        }
+    }
+
+    private async void LeftPane_Drop(object sender, DragEventArgs e) =>
+        await HandlePaneDropAsync(isLeft: true, e);
+
+    private async void RightPane_Drop(object sender, DragEventArgs e) =>
+        await HandlePaneDropAsync(isLeft: false, e);
+
+    private async Task HandlePaneDropAsync(bool isLeft, DragEventArgs e)
+    {
+        try
+        {
+            if (e.Data.GetDataPresent(DataFormats.FileDrop) &&
+                e.Data.GetData(DataFormats.FileDrop) is string[] files &&
+                files.Length > 0 &&
+                File.Exists(files[0]))
+            {
+                await _viewModel.LoadDroppedFileAsync(isLeft, files[0]);
+            }
+        }
+        catch (Exception ex)
+        {
+            _viewModel.StatusMessage = $"Lỗi mở tệp kéo-thả: {ex.Message}";
+        }
     }
 
     private void LeftCompareListBox_ScrollChanged(object sender, ScrollChangedEventArgs e)
@@ -254,29 +269,5 @@ public partial class ContractCompareEditorWindow : Window
         }
 
         return null;
-    }
-
-    private nint WndProcHook(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
-    {
-        if (msg == WmGetMinMaxInfo && lParam != nint.Zero)
-        {
-            nint monitor = MonitorFromWindow(hwnd, MonitorDefaultToNearest);
-            if (monitor != nint.Zero)
-            {
-                MONITORINFO info = new() { cbSize = Marshal.SizeOf<MONITORINFO>() };
-                if (GetMonitorInfo(monitor, ref info))
-                {
-                    MINMAXINFO mmi = Marshal.PtrToStructure<MINMAXINFO>(lParam);
-                    mmi.ptMaxPosition.X = Math.Abs(info.rcWork.Left - info.rcMonitor.Left);
-                    mmi.ptMaxPosition.Y = Math.Abs(info.rcWork.Top - info.rcMonitor.Top);
-                    mmi.ptMaxSize.X = Math.Abs(info.rcWork.Right - info.rcWork.Left);
-                    mmi.ptMaxSize.Y = Math.Abs(info.rcWork.Bottom - info.rcWork.Top);
-                    Marshal.StructureToPtr(mmi, lParam, true);
-                    handled = true;
-                }
-            }
-        }
-
-        return nint.Zero;
     }
 }

@@ -19,6 +19,7 @@ public static class LanAgentServiceCollectionExtensions
 
         services.AddSingleton<DirectorRequestSigner>();
         services.AddSingleton<DeviceRequestSigner>();
+        services.AddSingleton<LanTransportCipher>();
         services.AddSingleton<NonceReplayCache>();
         services.AddSingleton<VaultPathGuard>();
         services.AddSingleton<DatabaseSnapshotService>();

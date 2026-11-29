@@ -374,6 +374,66 @@ public sealed class DocumentPerspectiveService
         return data.ToArray();
     }
 
+    /// <summary>
+    /// Removes white/neutral paper background from photographed signatures or red/blue company stamps,
+    /// outputting a crisp transparent PNG with smooth anti-aliased edges.
+    /// </summary>
+    public byte[] RemoveWhiteBackgroundToTransparentPng(byte[] imageBytes, byte whiteThreshold = 215)
+    {
+        using SKBitmap? raw = SKBitmap.Decode(imageBytes)
+            ?? throw new InvalidOperationException("Không thể đọc ảnh chữ ký / con dấu.");
+
+        using var bmp = new SKBitmap(raw.Width, raw.Height, SKColorType.Bgra8888, SKAlphaType.Unpremul);
+        using (var canvas = new SKCanvas(bmp))
+        using (var rawImg = SKImage.FromBitmap(raw))
+        {
+            canvas.Clear(SKColors.Transparent);
+            canvas.DrawImage(rawImg, 0, 0, SKSamplingOptions.Default);
+        }
+
+        Span<byte> px = bmp.GetPixelSpan();
+        int total = bmp.Width * bmp.Height;
+        int softStart = Math.Max(0, whiteThreshold - 32);
+
+        for (int i = 0; i < total; i++)
+        {
+            int o = i * 4;
+            byte a = px[o + 3];
+            if (a == 0)
+            {
+                continue;
+            }
+
+            byte b = px[o];
+            byte g = px[o + 1];
+            byte r = px[o + 2];
+
+            int minC = Math.Min(r, Math.Min(g, b));
+            int maxC = Math.Max(r, Math.Max(g, b));
+            int chroma = maxC - minC;
+
+            // Keep vibrant red/blue stamps/signatures completely opaque
+            if (chroma > 30 && maxC < 245)
+            {
+                continue;
+            }
+
+            if (minC >= whiteThreshold && chroma <= 28)
+            {
+                px[o + 3] = 0;
+            }
+            else if (minC >= softStart && chroma <= 32)
+            {
+                double t = (whiteThreshold - minC) / (double)Math.Max(1, whiteThreshold - softStart);
+                px[o + 3] = (byte)Math.Clamp((int)Math.Round(a * t), 0, 255);
+            }
+        }
+
+        using SKImage outImg = SKImage.FromBitmap(bmp);
+        using SKData data = outImg.Encode(SKEncodedImageFormat.Png, 100);
+        return data.ToArray();
+    }
+
     private static SKBitmap RotateBitmapOnWhite(SKBitmap src, float degrees)
     {
         var dst = new SKBitmap(src.Width, src.Height, SKColorType.Bgra8888, SKAlphaType.Premul);

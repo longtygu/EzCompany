@@ -167,6 +167,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.HasKey(x => x.Id);
             e.HasIndex(x => x.ConversationId);
             e.HasIndex(x => x.SentAtUtc);
+            e.HasIndex(x => new { x.ConversationId, x.SentAtUtc });
             e.Property(x => x.SenderMachineId).HasMaxLength(128).IsRequired();
             e.Property(x => x.SenderUsername).HasMaxLength(128).IsRequired();
             e.Property(x => x.SenderFullName).HasMaxLength(256).IsRequired();

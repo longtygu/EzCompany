@@ -26,6 +26,7 @@ public sealed class DirectorLanClient
     private readonly EciesCryptoService _ecies;
     private readonly PolicyEngine _policyEngine;
     private readonly IDbContextFactory<AppDbContext> _appDbFactory;
+    private readonly LanTransportCipher _cipher;
     private readonly TimeProvider _timeProvider;
 
     public DirectorLanClient(
@@ -36,6 +37,7 @@ public sealed class DirectorLanClient
         EciesCryptoService ecies,
         PolicyEngine policyEngine,
         IDbContextFactory<AppDbContext> appDbFactory,
+        LanTransportCipher? cipher = null,
         TimeProvider? timeProvider = null)
     {
         _httpFactory = httpFactory;
@@ -45,15 +47,18 @@ public sealed class DirectorLanClient
         _ecies = ecies;
         _policyEngine = policyEngine;
         _appDbFactory = appDbFactory;
+        _cipher = cipher ?? new LanTransportCipher(new AesGcmService());
         _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
     public async Task<WorkstationHealthDto> GetHealthAsync(string endpoint, CancellationToken ct = default)
     {
-        using HttpResponseMessage resp = await SendSignedAsync(HttpMethod.Get, endpoint, "/api/v1/health", null, ct)
+        const string pq = "/api/v1/health";
+        using HttpResponseMessage resp = await SendSignedAsync(HttpMethod.Get, endpoint, pq, null, ct)
             .ConfigureAwait(false);
         resp.EnsureSuccessStatusCode();
-        return (await resp.Content.ReadFromJsonAsync<WorkstationHealthDto>(cancellationToken: ct).ConfigureAwait(false))!;
+        Guid cid = await ResolveCompanyIdAsync(ct).ConfigureAwait(false);
+        return (await _cipher.ReadDecryptedJsonAsync<WorkstationHealthDto>(resp, "GET", pq, cid, _keyStore, ct).ConfigureAwait(false))!;
     }
 
     public async Task<ApplyPolicyResponseDto> PushPolicyAsync(
@@ -61,11 +66,13 @@ public sealed class DirectorLanClient
         string signedPolicyJson,
         CancellationToken ct = default)
     {
+        const string pq = "/api/v1/policy/apply";
         byte[] body = JsonSerializer.SerializeToUtf8Bytes(new ApplyPolicyRequestDto(signedPolicyJson));
-        using HttpResponseMessage resp = await SendSignedAsync(HttpMethod.Post, endpoint, "/api/v1/policy/apply", body, ct)
+        using HttpResponseMessage resp = await SendSignedAsync(HttpMethod.Post, endpoint, pq, body, ct)
             .ConfigureAwait(false);
         resp.EnsureSuccessStatusCode();
-        return (await resp.Content.ReadFromJsonAsync<ApplyPolicyResponseDto>(cancellationToken: ct).ConfigureAwait(false))!;
+        Guid cid = await ResolveCompanyIdAsync(ct).ConfigureAwait(false);
+        return (await _cipher.ReadDecryptedJsonAsync<ApplyPolicyResponseDto>(resp, "POST", pq, cid, _keyStore, ct).ConfigureAwait(false))!;
     }
 
     public async Task PushCompanyBrandingAsync(
@@ -81,10 +88,12 @@ public sealed class DirectorLanClient
 
     public async Task<IReadOnlyList<VaultFileEntryDto>> GetVaultTreeAsync(string endpoint, CancellationToken ct = default)
     {
-        using HttpResponseMessage resp = await SendSignedAsync(HttpMethod.Get, endpoint, "/api/v1/vault/tree", null, ct)
+        const string pq = "/api/v1/vault/tree";
+        using HttpResponseMessage resp = await SendSignedAsync(HttpMethod.Get, endpoint, pq, null, ct)
             .ConfigureAwait(false);
         resp.EnsureSuccessStatusCode();
-        return await resp.Content.ReadFromJsonAsync<List<VaultFileEntryDto>>(cancellationToken: ct).ConfigureAwait(false)
+        Guid cid = await ResolveCompanyIdAsync(ct).ConfigureAwait(false);
+        return await _cipher.ReadDecryptedJsonAsync<List<VaultFileEntryDto>>(resp, "GET", pq, cid, _keyStore, ct).ConfigureAwait(false)
                ?? [];
     }
 
@@ -98,7 +107,8 @@ public sealed class DirectorLanClient
             .ConfigureAwait(false);
         resp.EnsureSuccessStatusCode();
 
-        byte[] bytes = await resp.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+        Guid cid = await ResolveCompanyIdAsync(ct).ConfigureAwait(false);
+        byte[] bytes = await _cipher.ReadDecryptedResponseBytesAsync(resp, "GET", pathAndQuery, cid, _keyStore, ct).ConfigureAwait(false);
         string? shaHeader = resp.Headers.TryGetValues("X-Ez-Sha256", out var shaVals) ? shaVals.FirstOrDefault() : null;
         string actualSha = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
         if (!string.IsNullOrEmpty(shaHeader) && !string.Equals(shaHeader, actualSha, StringComparison.OrdinalIgnoreCase))
@@ -115,11 +125,13 @@ public sealed class DirectorLanClient
 
     public async Task<DownloadedArtifact> DownloadDatabaseSnapshotAsync(string endpoint, CancellationToken ct = default)
     {
-        using HttpResponseMessage resp = await SendSignedAsync(HttpMethod.Post, endpoint, "/api/v1/database/snapshot", [], ct)
+        const string pq = "/api/v1/database/snapshot";
+        using HttpResponseMessage resp = await SendSignedAsync(HttpMethod.Post, endpoint, pq, [], ct)
             .ConfigureAwait(false);
         resp.EnsureSuccessStatusCode();
 
-        byte[] bytes = await resp.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+        Guid cid = await ResolveCompanyIdAsync(ct).ConfigureAwait(false);
+        byte[] bytes = await _cipher.ReadDecryptedResponseBytesAsync(resp, "POST", pq, cid, _keyStore, ct).ConfigureAwait(false);
         string? shaHeader = resp.Headers.TryGetValues("X-Ez-Sha256", out var shaVals) ? shaVals.FirstOrDefault() : null;
         int? schemaVersion = resp.Headers.TryGetValues("X-Ez-Schema-Version", out var verVals) &&
                              int.TryParse(verVals.FirstOrDefault(), out int sv)
@@ -153,14 +165,11 @@ public sealed class DirectorLanClient
         int limit = 100,
         CancellationToken ct = default)
     {
-        using HttpResponseMessage resp = await SendSignedAsync(
-            HttpMethod.Get,
-            endpoint,
-            $"/api/v1/audit/recent?limit={limit}",
-            null,
-            ct).ConfigureAwait(false);
+        string pq = $"/api/v1/audit/recent?limit={limit}";
+        using HttpResponseMessage resp = await SendSignedAsync(HttpMethod.Get, endpoint, pq, null, ct).ConfigureAwait(false);
         resp.EnsureSuccessStatusCode();
-        return await resp.Content.ReadFromJsonAsync<List<AuditEntryDto>>(cancellationToken: ct).ConfigureAwait(false)
+        Guid cid = await ResolveCompanyIdAsync(ct).ConfigureAwait(false);
+        return await _cipher.ReadDecryptedJsonAsync<List<AuditEntryDto>>(resp, "GET", pq, cid, _keyStore, ct).ConfigureAwait(false)
                ?? [];
     }
 
@@ -168,14 +177,11 @@ public sealed class DirectorLanClient
         string endpoint,
         CancellationToken ct = default)
     {
-        using HttpResponseMessage resp = await SendSignedAsync(
-            HttpMethod.Get,
-            endpoint,
-            "/api/v1/director/registry",
-            null,
-            ct).ConfigureAwait(false);
+        const string pq = "/api/v1/director/registry";
+        using HttpResponseMessage resp = await SendSignedAsync(HttpMethod.Get, endpoint, pq, null, ct).ConfigureAwait(false);
         resp.EnsureSuccessStatusCode();
-        return await resp.Content.ReadFromJsonAsync<List<RegistryDeviceSyncDto>>(cancellationToken: ct).ConfigureAwait(false)
+        Guid cid = await ResolveCompanyIdAsync(ct).ConfigureAwait(false);
+        return await _cipher.ReadDecryptedJsonAsync<List<RegistryDeviceSyncDto>>(resp, "GET", pq, cid, _keyStore, ct).ConfigureAwait(false)
                ?? [];
     }
 
@@ -203,7 +209,8 @@ public sealed class DirectorLanClient
         using HttpResponseMessage resp = await SendSignedAsync(HttpMethod.Get, endpoint, pathAndQuery, null, ct)
             .ConfigureAwait(false);
         resp.EnsureSuccessStatusCode();
-        return (await resp.Content.ReadFromJsonAsync<TelemetryDeltaResponseDto>(cancellationToken: ct).ConfigureAwait(false))!;
+        Guid cid = await ResolveCompanyIdAsync(ct).ConfigureAwait(false);
+        return (await _cipher.ReadDecryptedJsonAsync<TelemetryDeltaResponseDto>(resp, "GET", pathAndQuery, cid, _keyStore, ct).ConfigureAwait(false))!;
     }
 
     public async Task<TelemetryFullSnapshotDto> FetchFullSnapshotAsync(
@@ -211,14 +218,11 @@ public sealed class DirectorLanClient
         Guid snapshotId,
         CancellationToken ct = default)
     {
-        using HttpResponseMessage resp = await SendSignedAsync(
-            HttpMethod.Get,
-            endpoint,
-            $"/api/v1/telemetry/snapshot/{snapshotId}",
-            null,
-            ct).ConfigureAwait(false);
+        string pq = $"/api/v1/telemetry/snapshot/{snapshotId}";
+        using HttpResponseMessage resp = await SendSignedAsync(HttpMethod.Get, endpoint, pq, null, ct).ConfigureAwait(false);
         resp.EnsureSuccessStatusCode();
-        return (await resp.Content.ReadFromJsonAsync<TelemetryFullSnapshotDto>(cancellationToken: ct).ConfigureAwait(false))!;
+        Guid cid = await ResolveCompanyIdAsync(ct).ConfigureAwait(false);
+        return (await _cipher.ReadDecryptedJsonAsync<TelemetryFullSnapshotDto>(resp, "GET", pq, cid, _keyStore, ct).ConfigureAwait(false))!;
     }
 
     /// <summary>
@@ -315,14 +319,18 @@ public sealed class DirectorLanClient
         {
             string baseUrl = NormalizeBaseUrl(endpoint);
             using var request = new HttpRequestMessage(method, new Uri($"{baseUrl}{pathAndQuery}"));
-            if (bodyBytes is not null)
+            byte[]? payloadToSign = bodyBytes;
+            if (payloadToSign is not null)
             {
-                request.Content = new ByteArrayContent(bodyBytes);
+                request.Content = new ByteArrayContent(payloadToSign);
                 request.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
             }
 
+            Guid cid = await ResolveCompanyIdAsync(ct).ConfigureAwait(false);
+            _cipher.TryEncryptOutgoingRequest(request, ref payloadToSign, cid, _keyStore);
+
             string adminName = string.IsNullOrWhiteSpace(_session.Username) ? "director" : _session.Username;
-            _signer.SignHttpRequest(request, bodyBytes, rootPriv, adminName, _timeProvider.GetUtcNow());
+            _signer.SignHttpRequest(request, payloadToSign, rootPriv, adminName, _timeProvider.GetUtcNow());
 
             using HttpClient client = _httpFactory.CreateClient("EzLan");
             return await client.SendAsync(request, ct).ConfigureAwait(false);
@@ -331,6 +339,18 @@ public sealed class DirectorLanClient
         {
             CryptographicOperations.ZeroMemory(rootPriv);
         }
+    }
+
+    private async Task<Guid> ResolveCompanyIdAsync(CancellationToken ct)
+    {
+        if (_session.CompanyId != Guid.Empty)
+        {
+            return _session.CompanyId;
+        }
+
+        await using AppDbContext db = await _appDbFactory.CreateDbContextAsync(ct).ConfigureAwait(false);
+        CompanyProfileEntity? company = await db.CompanyProfiles.AsNoTracking().FirstOrDefaultAsync(ct).ConfigureAwait(false);
+        return company?.CompanyId ?? Guid.Empty;
     }
 
     private static string NormalizeBaseUrl(string endpoint)

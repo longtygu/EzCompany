@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using EzCompany.App.ViewModels;
+using EzCompany.Core.Ui;
 
 namespace EzCompany.App.Views;
 
@@ -10,12 +11,17 @@ public partial class AccountAndAppearanceView : UserControl
     {
         DataContext = viewModel;
         InitializeComponent();
-        Loaded += async (_, _) => await viewModel.LoadAllAsync();
+        Loaded += (_, _) => viewModel.LoadAllAsync().SafeFireAndForget(context: "AccountAndAppearanceView.Loaded");
     }
 
     private AccountAndAppearanceViewModel ViewModel => (AccountAndAppearanceViewModel)DataContext;
 
-    private async void SaveCredentialsButton_Click(object sender, RoutedEventArgs e)
+    private void SaveCredentialsButton_Click(object sender, RoutedEventArgs e)
+    {
+        SaveCredentialsCoreAsync().SafeFireAndForget(context: "AccountAndAppearanceView.SaveCredentials");
+    }
+
+    private async Task SaveCredentialsCoreAsync()
     {
         await ViewModel.ChangeCredentialsAsync(
             CurrentPasswordBox.Password,

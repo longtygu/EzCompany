@@ -19,6 +19,7 @@ public sealed class LegalModule : IAppModule
     {
         services.AddSingleton<DocxTextExtractor>();
         services.AddSingleton<UniversalContractDocumentService>();
+        services.AddSingleton<ContractTemplateLibraryService>();
         services.AddSingleton<ContractDiffService>();
         services.AddSingleton<ContractReportExporter>();
         services.AddSingleton<ContractRegistryExcelExporter>();
